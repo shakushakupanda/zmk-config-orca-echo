@@ -23,6 +23,9 @@ Keychron Orca echo を USB と Bluetooth で使うための、非公式の ZMK �
 
 書き換えるのは右手のメインのマイコンだけです。左手と無線用のマイコンは純正のまま使います。
 
+> [!TIP]
+> 作り方、書き込み方、公式への戻し方は、**[動く図つきの説明](https://shakushakupanda.github.io/zmk-config-orca-echo/#guide)**でも見られます。
+
 ## GitHub Actions でビルドする
 
 1. このページの **Use this template** → **Create a new repository** を押し、**Private** を選んで作る
@@ -31,7 +34,7 @@ Keychron Orca echo を USB と Bluetooth で使うための、非公式の ZMK �
 4. 終わったら、実行結果の **Artifacts** から `orca_echo_right` をダウンロードして展開する
 
 > [!IMPORTANT]
-> **Fork や公開リポジトリでは、ビルドの確認だけを行い、ファームはダウンロードできません。** 理由は「ライセンス」を見てください。
+> **Fork や公開リポジトリでは、ビルドの確認だけを行い、ファームはダウンロードできません。** 公開リポジトリの Fork は非公開にできず、できたファームをだれでもダウンロードできてしまうためです。くわしくは「ライセンス」を見てください。
 
 初期のキーマップは、作者の [moNa2 v2](https://github.com/shakushakupanda/zmk-config-moNa2-v2) を US 配列の前提で移したものです。
 

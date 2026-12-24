@@ -146,11 +146,37 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);c
 #flash progress{width:100%;height:12px;margin-top:14px;accent-color:var(--accent)}
 #flashText.bad{color:var(--bad)}
 dialog input{width:100%;margin-top:12px}
-#guide{width:min(620px,94vw);max-height:90vh;overflow:auto}
-#guide h3{margin:16px 0 4px;font-size:14px}
-#guide ol{margin:4px 0;padding-left:1.5em}
-#guide li{margin:5px 0}
+#guide{width:min(640px,94vw);max-height:94vh;overflow:auto}
 #guide a{color:inherit;text-decoration:underline}
+#guideTabs{margin:10px 0}
+#guidePicture svg{display:block;width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+#guidePicture text{font-size:15px;fill:var(--ink)}
+#guidePicture .s{fill:var(--sub);font-size:13px}
+#guidePicture .on{fill:var(--on);font-weight:600}
+#guidePicture .bold{font-weight:600}
+#guideCount{margin-top:10px}
+#guideText{min-height:4.8em}
+#guide .row{justify-content:flex-start;margin:8px 0 10px}
+#guide .row span{flex:1}
+.g-cur,.g-tap,.g-a,.g-b,.g-plug,.g-bar,.g-z{animation:5s infinite both}
+.g-cur{transform:translate(var(--x),var(--y));animation-name:g-cur;animation-timing-function:ease-in-out}
+.g-tap{fill:var(--accent);opacity:0;animation-name:g-tap}
+.g-a{opacity:0;animation-name:g-a}
+.g-b{animation-name:g-b}
+.g-z{opacity:0;animation-name:g-z}
+.g-plug{animation-name:g-plug}
+.g-bar{transform-box:fill-box;transform-origin:left;animation-name:g-bar}
+.g-spin{transform-box:fill-box;transform-origin:center;animation:g-spin 1.2s linear infinite}
+@keyframes g-cur{0%{transform:translate(470px,235px)}34%,100%{transform:translate(var(--x),var(--y))}}
+@keyframes g-tap{0%,36%{opacity:0}40%{opacity:.55}48%,100%{opacity:0}}
+@keyframes g-a{0%,44%{opacity:0}49%,97%{opacity:1}100%{opacity:0}}
+@keyframes g-b{0%,44%{opacity:1}49%,97%{opacity:0}100%{opacity:1}}
+@keyframes g-z{0%,80%{opacity:0}84%,97%{opacity:1}100%{opacity:0}}
+@keyframes g-plug{0%,8%{transform:translateX(-70px)}42%,100%{transform:none}}
+@keyframes g-bar{0%,48%{transform:scaleX(0)}80%,100%{transform:none}}
+@keyframes g-spin{to{transform:rotate(1turn)}}
+#guide.still *{animation-play-state:paused!important}
+@media(prefers-reduced-motion:reduce){#guidePicture *{animation:none!important}#guidePause{display:none}}
 dialog::backdrop{background:#0008}
 dialog .row{justify-content:flex-end;margin:16px 0 0}
 /* On a desktop window everything fits without scrolling the page: the board takes the height that the choices leave. */
@@ -253,26 +279,13 @@ main{display:flex;flex-direction:column;padding:4px 18px 14px;min-height:0}
 </dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
   <h2 id="guideTitle">自作ファームの入れ方</h2>
-  <p class="note">Keychron公式ではない、ZMKのファームです。書き込みに失敗すると動かなくなるおそれがあり、保証も受けられなくなる可能性があります。自己責任で使ってください。確認したのは日本版（3434:048D）だけです。</p>
-  <h3>1. ファームを作る</h3>
-  <p class="note">再配布の条件がはっきりしない部品が入るため、完成品は配布していません。GitHubの無料アカウントで、各自が作ります。</p>
-  <ol>
-    <li><a href="https://github.com/shakushakupanda/zmk-config-orca-echo/generate" target="_blank" rel="noopener">このひな型</a>から、自分のリポジトリを作る。必ず<strong>Private</strong>を選ぶ（公開だとダウンロードできません）</li>
-    <li>作ったリポジトリの「Actions」→「Build firmware」→「Run workflow」を押す</li>
-    <li>数分で終わったら実行結果を開き、下の「Artifacts」から<code>orca_echo_right</code>をダウンロードする</li>
-    <li>zipを展開して、<code>orca_echo_right.bin</code>を取り出す</li>
-  </ol>
-  <h3>2. 書き込む</h3>
-  <ol>
-    <li>右手だけをUSBで直接つなぎ、Keychron Launcherを閉じる</li>
-    <li>この画面の「ファームを書き込む」で<code>orca_echo_right.bin</code>を選び、「転送して検証する」を押す</li>
-    <li>検証に通ったら「入れ替える」を押す。<strong>終わるまでUSBを抜かない</strong></li>
-    <li>「接続する」を押して、キーマップを設定する</li>
-  </ol>
-  <h3>公式ファームに戻すとき</h3>
-  <p class="note">「公式ファームに戻す」（接続前なら「ファームを書き込む」→「公式ファーム 1.0.1 を取得」）で書き込み、そのあとKeychron Launcherでリセットします。</p>
-  <p class="note">くわしくは<a href="https://github.com/shakushakupanda/zmk-config-orca-echo#readme" target="_blank" rel="noopener">GitHubの説明</a>にあります。</p>
-  <div class="row"><button id="guideClose">閉じる</button></div>
+  <div id="guideTabs" class="seg" role="group" aria-label="説明の種類"></div>
+  <div id="guidePicture"></div>
+  <p id="guideCount" class="note"></p>
+  <h3 id="guideStep" aria-live="polite"></h3>
+  <div id="guideText"></div>
+  <div class="row"><button id="guidePause">動きを止める</button><span></span><button id="guideBack">戻る</button><button id="guideNext" class="primary"></button><button id="guideClose">閉じる</button></div>
+  <p class="note">Keychron公式ではないファームです。失敗すると動かなくなるおそれがあり、保証も受けられなくなる可能性があります。自己責任で使ってください。確認したのは日本版（3434:048D）だけです。くわしくは<a href="https://github.com/shakushakupanda/zmk-config-orca-echo#readme" target="_blank" rel="noopener">GitHubの説明</a>へ。</p>
 </dialog>
 <input id="bin" type="file" accept=".bin" hidden>
 <input id="file" type="file" accept=".json,application/json" hidden>
@@ -1146,8 +1159,71 @@ function flashView(step, text = "", bad = false) {
 function flashOpen() { image = null; $("flashInfo").hidden = true; flashView("idle"); $("flash").showModal(); }
 async function flashEnd() { updater?.release(); if (updater?.port.opened) await updater.port.close().catch(() => {}); updater = null; }
 $("flashOpen").onclick = $("flashFirst").onclick = flashOpen;
-$("guideFirst").onclick = $("guideOpen").onclick = () => { $("guide").showModal(); $("guide").scrollTop = 0; };
+/* ---------- the illustrated guide ---------- */
+const GUIDE = (() => {
+  const box = (x, y, w, h, fill = "var(--panel)", r = 8) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="var(--line)"/>`;
+  const text = (x, y, t, c = "") => `<text x="${x}" y="${y}" class="${c}">${t}</text>`;
+  const middle = (x, y, t, c = "") => `<text x="${x}" y="${y}" text-anchor="middle" class="${c}">${t}</text>`;
+  const btn = (x, y, w, t, main) => box(x, y, w, 32, main ? "var(--accent)" : "var(--raise)") + middle(x + w / 2, y + 21, t, main ? "on" : "");
+  const green = (x, y, w, t) => box(x, y, w, 32, "#238636") + `<text x="${x + w / 2}" y="${y + 21}" text-anchor="middle" style="fill:#fff;font-weight:600">${t}</text>`;
+  const cursor = (x, y) => `<g class="g-cur" style="--x:${x}px;--y:${y}px"><circle class="g-tap" r="17"/><path d="M0 0V21L5.5 16 9 24 13 22.3 9.5 14.500H17Z" fill="#fff" stroke="#111" stroke-width="1.3"/></g>`;
+  const show = (c, ...t) => `<g class="g-${c}">${t.join("")}</g>`;
+  const page = (title, ...body) => box(20, 14, 560, 252) + `<path d="M20 44H580" stroke="var(--line)"/>` + ["#ef7d69", "#d8bd3f", "#58bd76"].map((c, i) => `<circle cx="${38 + i * 16}" cy="29" r="4.500" fill="${c}"/>`).join("") + text(94, 34, title, "s") + body.join("");
+  const right = (x, y, k) => `<g transform="translate(${x} ${y}) scale(${k}) translate(-938 -150)"><path d="${OUTLINE[1]}" fill="var(--body)" stroke="var(--edge)" stroke-width="4"/>` +
+    range(0, 3).flatMap(r => range(8, 13).filter(c => r < 3 || c !== 8 && c !== 11 && c !== 12).map(c => `<rect x="${COLUMN_X[c] - 36}" y="${COLUMN_Y[c] + 84 * r - 36}" width="72" height="72" rx="12" fill="var(--key)" stroke="var(--edge)" stroke-width="3"/>`)).join("") +
+    `<rect x="970" y="215" width="72" height="160" rx="30" fill="var(--key)" stroke="var(--edge)" stroke-width="3"/><circle cx="1040" cy="512" r="36" fill="var(--key)" stroke="var(--edge)" stroke-width="3"/></g>`;
+  const mac = box(40, 78, 180, 116, "var(--raise)", 10) + box(50, 88, 160, 96, "var(--bg)", 4) + `<path d="M24 200H236L226 212H34Z" fill="var(--edge)"/>`;
+  const wire = `<path d="M232 206C290 206 262 116 322 116" fill="none" stroke="var(--sub)" stroke-width="5"/>`;
+  const plug = `<g><rect x="318" y="105" width="26" height="22" rx="4" fill="var(--sub)"/><rect x="342" y="110" width="12" height="12" rx="2" fill="var(--ink)"/></g>`;
+  const field = (x, y, w, t) => box(x, y, w, 30, "var(--bg)", 6) + text(x + 10, y + 20, t);
+  const file = (x, y, t) => box(x, y, 210, 40, "var(--raise)") + `<path d="M${x + 14} ${y + 9}h10l6 6v16h-16z" fill="none" stroke="var(--sub)" stroke-width="2"/>` + text(x + 42, y + 25, t);
+  const studio = (...b) => page("Orca echo Studio", ...b), flash = (...b) => studio(text(48, 78, "ファームを書き込む", "bold"), ...b);
+  const spin = (x, y) => `<circle class="g-spin" cx="${x}" cy="${y}" r="13" fill="none" stroke="var(--accent)" stroke-width="4" stroke-dasharray="55 30"/>`;
+  const connect = {title: "右手だけをUSBでつなぐ", text: "ハブを通さず、直接つなぎます。Keychron Launcherを開いていたら閉じてください。",
+    art: mac + middle(130, 140, "Launcherは閉じる", "s") + `<g class="g-plug">${wire}${plug}</g>` + right(354, 62, .34) + middle(462, 246, "右手", "s")};
+  const swap = {title: "「入れ替える」を押し、終わるまで待つ", text: "1分ほどかかります。<strong>終わるまで、USBを抜いたり電源を切ったりしないでください。</strong>",
+    art: flash(show("b", text(48, 118, "検証OKです。"), btn(48, 142, 130, "入れ替える", true)), show("a", spin(66, 126), text(94, 131, "入れ替えています…"), text(48, 212, "USBを抜かない", "bold")), right(350, 96, .32), cursor(120, 164))};
+  const guide = {
+    "作る": [
+      {title: "GitHubで自分用のリポジトリを作る", text: `<a href="https://github.com/shakushakupanda/zmk-config-orca-echo/generate" target="_blank" rel="noopener">このリンク</a>で、中身をコピーした新しいリポジトリを作る画面が開きます。Repository nameに好きな名前を入れ、「Choose visibility」を<strong>必ずPrivateに変えて</strong>「Create repository」を押します。Forkは公開になるため、ファームをダウンロードできません。`,
+        art: page("GitHub：Create a new repository", text(48, 72, "Start with a template", "s"), box(268, 56, 284, 26, "var(--raise)", 6), text(280, 74, "shakushakupanda/zmk-config-orca-echo", "s"), text(48, 108, "Repository name", "bold"), field(268, 92, 284, "my-orca-echo"), box(40, 136, 520, 44), text(54, 163, "Choose visibility", "bold"), show("b", btn(454, 142, 98, "Public ▾")), show("a", btn(454, 142, 98, "Private ▾")), green(412, 204, 140, "Create repository"), show("a", text(230, 163, "← Privateに変える", "s")), cursor(512, 160))},
+      {title: "Actionsでビルドする", text: "作ったリポジトリの「Actions」→「Build firmware」を開き、「Run workflow」を押します。出てきた緑の「Run workflow」も押すと始まり、数分で終わります。",
+        art: page("GitHub：自分のリポジトリ", text(48, 72, "Code", "s"), text(108, 72, "Issues", "s"), text(176, 72, "Actions", "bold"), `<path d="M172 82H234" stroke="var(--accent)" stroke-width="3"/><path d="M20 84H580" stroke="var(--line)"/>`, box(36, 100, 140, 32, "var(--raise)"), text(48, 121, "Build firmware", "bold"), btn(410, 100, 146, "Run workflow ▾"), show("a", box(356, 138, 200, 76, "var(--raise)"), text(370, 160, "Branch: main", "s"), green(370, 170, 172, "Run workflow")), cursor(486, 118))},
+      {title: "できたファームをダウンロードする", text: "緑のチェックが付いた実行結果を開き、下の「Artifacts」にある<code>orca_echo_right</code>を押します。zipを展開すると、<code>orca_echo_right.bin</code>が出てきます。",
+        art: page("GitHub：Actionsの実行結果", `<circle cx="58" cy="76" r="10" fill="var(--ok)"/><path d="M53 76l4 4 7-8" fill="none" stroke="var(--bg)" stroke-width="2.500"/>`, text(78, 81, "Build firmware", "bold"), text(48, 122, "Artifacts", "bold"), box(48, 132, 504, 36, "var(--raise)"), text(62, 155, "orca_echo_right"), text(520, 156, "⬇"), show("a", file(48, 196, "orca_echo_right.zip"), text(268, 221, "→"), file(294, 196, "orca_echo_right.bin")), cursor(130, 152))}],
+    "書き込む": [
+      connect,
+      {title: "ファームのファイルを選ぶ", text: "この画面の「ファームを書き込む」→「ファイルを選ぶ」で、ダウンロードした<code>orca_echo_right.bin</code>を選びます。",
+        art: flash(btn(48, 96, 180, "ファイルを選ぶ（.bin）"), show("a", file(48, 146, "orca_echo_right.bin"), text(48, 212, "自作ファーム", "s")), right(350, 96, .32), cursor(150, 116))},
+      {title: "「転送して検証する」を押す", text: "Chromeの一覧が出たら、キーボードを選んで「接続」を押します。まだ入れ替わらないので、ここで失敗しても今のファームのまま使えます。",
+        art: flash(btn(48, 96, 180, "転送して検証する", true), show("a", box(48, 152, 250, 12, "var(--raise)", 6), `<rect class="g-bar" x="48" y="152" width="250" height="12" rx="6" fill="var(--accent)"/>`), show("z", text(48, 198, "✓ 検証OKです", "bold")), right(350, 96, .32), cursor(150, 116))},
+      swap,
+      {title: "接続して、キーマップを設定する", text: "「接続する」を押し、一覧から「Orca echo test」を選びます。前に書き出したファイルがあれば「読み込む」で戻せます。",
+        art: studio(text(48, 78, "キーボードをつないでください", "bold"), btn(48, 96, 110, "接続する", true), show("a", box(180, 88, 290, 150, "var(--raise)"), text(196, 114, "HIDデバイスへの接続", "s"), box(190, 126, 270, 32, "var(--soft)"), text(204, 147, "Orca echo test", "bold"), btn(376, 190, 80, "接続", true)), cursor(110, 114))}],
+    "公式に戻す": [
+      connect,
+      {title: "「公式ファームに戻す」を押す", text: "接続中なら左下のボタン、接続前なら「ファームを書き込む」→「公式ファーム 1.0.1 を取得」です。Keychronのサーバーから公式ファームを取ってきます。続けて「転送して検証する」を押します。",
+        art: studio(btn(48, 74, 170, "ファームを書き込む"), btn(48, 116, 170, "公式ファームに戻す"), show("a", box(250, 74, 300, 96, "var(--raise)"), text(266, 102, "公式ファーム 1.0.1", "bold"), btn(266, 122, 170, "転送して検証する", true)), text(48, 226, "接続中なら、設定は先にファイルへ保存されます", "s"), cursor(140, 136))},
+      swap,
+      {title: "Keychron Launcherでリセットする", text: `<a href="https://launcher.keychron.com/" target="_blank" rel="noopener">Keychron Launcher</a>を開いてキーボードをつなぎ、リセットします。これで元通りです。自作ファームに変えるときは「書き込む」の手順です。`,
+        art: page("Keychron Launcher", btn(48, 84, 150, "リセット"), show("a", `<circle cx="62" cy="150" r="12" fill="var(--ok)"/><path d="M56 150l5 5 8-10" fill="none" stroke="var(--bg)" stroke-width="3"/>`, text(84, 156, "公式の状態に戻りました", "bold")), right(350, 80, .34), cursor(130, 104))}]};
+  let tab, at;
+  const draw = () => {
+    const steps = guide[tab], names = Object.keys(guide), step = steps[at], next = names[names.indexOf(tab) + 1];
+    $("guideTabs").replaceChildren(...names.map(n => button(n, () => go(n, 0), n === tab)));
+    $("guidePicture").innerHTML = `<svg viewBox="0 0 600 280" role="img" aria-label="${step.title}">${step.art}</svg>`;
+    $("guideCount").textContent = `${tab} ${at + 1} / ${steps.length}`; $("guideStep").textContent = step.title; $("guideText").innerHTML = `<p>${step.text}</p>`;
+    $("guideBack").disabled = !at; const last = at === steps.length - 1;
+    $("guideNext").hidden = last && tab !== names[0]; $("guideNext").textContent = last ? `「${next}」へ` : "次へ";
+    $("guideNext").onclick = () => last ? go(next, 0) : go(tab, at + 1); $("guideBack").onclick = () => go(tab, at - 1);
+  };
+  const go = (t, i) => { tab = t; at = i; draw(); };
+  $("guidePause").onclick = () => { $("guidePause").textContent = $("guide").classList.toggle("still") ? "動かす" : "動きを止める"; };
+  return {open(t) { go(t, 0); if (!$("guide").open) $("guide").showModal(); $("guide").scrollTop = 0; }};
+})();
+$("guideFirst").onclick = $("guideOpen").onclick = () => GUIDE.open("作る");
 $("guideClose").onclick = () => $("guide").close();
+if (location.hash === "#guide") GUIDE.open("作る");
 $("flashPick").onclick = () => { $("bin").value = ""; $("bin").click(); };
 async function chooseImage(name, read) {
   image = null; $("flashInfo").hidden = true;
