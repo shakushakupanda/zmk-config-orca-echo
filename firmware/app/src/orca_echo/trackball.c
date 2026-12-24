@@ -64,7 +64,7 @@
 #define DIAG_COMMAND_LINK_SENSOR 0xD3
 #define DIAG_COMMAND_HOST_OS 0xDA
 #define DIAG_COMMAND_WIRELESS 0xE2
-#define DIAG_COMMAND_RADIO_PAIR 0xE3
+#define DIAG_COMMAND_RADIO 0xE3
 #define CONFIG_COMMAND_FIRST 0xD4
 #define CONFIG_COMMAND_LAST 0xD9
 #define DIAG_REVISION 2 /* 2 added the totals at byte 21 */
@@ -299,6 +299,8 @@ static bool host_listening(enum zmk_transport transport) {
  * adds up in between. */
 #define BLUETOOTH_INTERVAL_MS 8
 #define RADIO_INTERVAL_MS 2
+#define RADIO_WAITING_MAX 2
+int ringbuf_used_get(void); /* reports waiting; src/ppt/ppt_send.c */
 
 /* The keyboard goes to sleep without this when only the ball is used. */
 #define STAY_AWAKE_MS 5000
@@ -377,8 +379,11 @@ static void send_work_handler(struct k_work *work) {
         k_work_schedule(k_work_delayable_from_work(work), K_MSEC(IN_FLIGHT_LOST_MS));
         return;
     }
-    /* The 2.4 GHz receiver takes 8 bits. */
-    const int32_t limit = transport == ZMK_TRANSPORT_PPT ? 127 : INT16_MAX;
+    if (transport == ZMK_TRANSPORT_PPT && ringbuf_used_get() >= RADIO_WAITING_MAX) {
+        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(RADIO_INTERVAL_MS));
+        return;
+    }
+    const int32_t limit = INT16_MAX;
     const int32_t x = CLAMP((int32_t)atomic_get(&pending_x), -limit, limit);
     const int32_t y = CLAMP((int32_t)atomic_get(&pending_y), -limit, limit);
     const int32_t wheel = CLAMP((int32_t)atomic_get(&pending_wheel), -127, 127);
@@ -577,7 +582,7 @@ bool orca_device_command(uint8_t *data, uint8_t length) {
                                   : data[0] == DIAG_COMMAND_LINK_SENSOR ? orca_link_sensor_diag
                                   : data[0] == DIAG_COMMAND_HOST_OS     ? orca_host_os_diag
                                   : data[0] == DIAG_COMMAND_WIRELESS    ? orca_wireless_diag
-                                  : data[0] == DIAG_COMMAND_RADIO_PAIR  ? orca_radio_pair_diag
+                                  : data[0] == DIAG_COMMAND_RADIO       ? orca_radio_diag
                                                                         : NULL;
 
     if (fill) {

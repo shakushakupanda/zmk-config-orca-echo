@@ -2,7 +2,7 @@ Changes to https://github.com/Keychron/zmk, commit 7f8d16732a3782e237915bff30a1f
 MIT License, Copyright (c) 2020 The ZMK Contributors.
 
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index 884b3d3..b823cb2 100644
+index 884b3d3..8b1462a 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -180,7 +180,10 @@ add_subdirectory_ifdef(CONFIG_SETTINGS src/settings/)
@@ -28,7 +28,7 @@ index 884b3d3..b823cb2 100644
  # rgb_matrix_drivers.c
  zephyr_code_relocate(FILES src/rgb/rgb_matrix_drivers.c LOCATION ITCM)
  # battery.c
-@@ -239,6 +244,38 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
+@@ -239,6 +244,39 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
  target_sources_ifdef(CONFIG_ZMK_SSD1306 app PRIVATE src/disp.c)
  target_sources(app PRIVATE src/gatt_disc.c)
  
@@ -44,8 +44,9 @@ index 884b3d3..b823cb2 100644
 +  target_sources(app PRIVATE src/orca_echo/motion.c)
 +  target_sources(app PRIVATE src/orca_echo/scroll.c)
 +  target_sources(app PRIVATE src/orca_echo/pad_glide.c)
-+  target_sources(app PRIVATE src/orca_echo/radio_pair.c)
-+  zephyr_ld_options(-Wl,--wrap=ppt_push_tx_data -Wl,--wrap=ppt_pop_rx_fifo)
++  target_sources(app PRIVATE src/orca_echo/radio.c)
++  zephyr_ld_options(-Wl,--wrap=ppt_push_tx_fifo -Wl,--wrap=ppt_pop_rx_fifo
++                    -Wl,--wrap=sync_acc_set -Wl,--wrap=sync_nvm_set_bond_info)
 +  target_sources(app PRIVATE src/orca_echo/combo_store.c)
 +  target_sources(app PRIVATE src/orca_echo/host_os.c)
 +  target_sources(app PRIVATE src/orca_echo/keycode.c)
@@ -487,31 +488,6 @@ index 61671d3..7c69bbb 100644
  SYS_INIT(combo_init, APPLICATION, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
  
  #endif
-diff --git a/app/src/endpoints.c b/app/src/endpoints.c
-index 7821ade..940f619 100644
---- a/app/src/endpoints.c
-+++ b/app/src/endpoints.c
-@@ -348,8 +348,20 @@ int zmk_endpoints_send_mouse_report() {
-     case ZMK_TRANSPORT_PPT: {
- #if IS_ENABLED(CONFIG_ZMK_PPT)
-         struct zmk_hid_mouse_report *mouse_report = zmk_hid_get_mouse_report();
-+#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
-+        /* The receiver has its own report descriptor, with 8 bits for each axis. */
-+        uint8_t body[] = {
-+            mouse_report->body.buttons,
-+            (uint8_t)CLAMP(mouse_report->body.d_x, -127, 127),
-+            (uint8_t)CLAMP(mouse_report->body.d_y, -127, 127),
-+            (uint8_t)mouse_report->body.d_wheel,
-+            (uint8_t)mouse_report->body.d_acpan,
-+        };
-+        int err = zmk_ppt_send_mouse_report(body, sizeof(body));
-+#else
-         int err =
-             zmk_ppt_send_mouse_report((uint8_t *)&mouse_report->body, sizeof(mouse_report->body));
-+#endif
-         if (err) {
-             LOG_ERR("FAILED TO SEND OVER HOG: %d", err);
-         }
 diff --git a/app/src/gatt_disc.c b/app/src/gatt_disc.c
 index 311d3ba..23ce41d 100644
 --- a/app/src/gatt_disc.c
@@ -606,7 +582,7 @@ index c393258..d29599c 100644
 +endif()
  target_sources_ifdef(CONFIG_ENABLE_GPIO_LED app PRIVATE gpio_leds.c)
 diff --git a/app/src/main.c b/app/src/main.c
-index c3d3971..f336d1c 100644
+index c3d3971..8973edc 100644
 --- a/app/src/main.c
 +++ b/app/src/main.c
 @@ -61,6 +61,10 @@ bool i2c_is_allow_dlps(void);
@@ -620,6 +596,15 @@ index c3d3971..f336d1c 100644
      static bool last_enable = false;
      static bool last_rgb = false;
  
+@@ -236,7 +240,7 @@ void lowpower_settings(void) {
+     uint32_t target_cpu_freq = 125;
+ 
+     if (zmk_endpoints_selected().transport == ZMK_TRANSPORT_PPT) {
+-        if (get_report_rate() > 8) {
++        if (!IS_ENABLED(CONFIG_SHIELD_ORCA_ECHO_RIGHT) && get_report_rate() > 8) {
+             target_cpu_freq = 40;
+             is_app_enabled_dlps = true;
+             bt_power_mode_set(BTPOWER_DEEP_SLEEP);
 @@ -247,7 +251,8 @@ void lowpower_settings(void) {
              user_set_scan_period(get_default_scan_period());
          }
@@ -631,7 +616,7 @@ index c3d3971..f336d1c 100644
          user_set_scan_period(10);
      } else {
 diff --git a/app/src/ppt/keyboard_ppt_app.c b/app/src/ppt/keyboard_ppt_app.c
-index 890e048..d4a9806 100644
+index 890e048..41dec29 100644
 --- a/app/src/ppt/keyboard_ppt_app.c
 +++ b/app/src/ppt/keyboard_ppt_app.c
 @@ -23,7 +23,15 @@
@@ -650,14 +635,15 @@ index 890e048..d4a9806 100644
  
  LOG_MODULE_DECLARE(zmk, 4); // CONFIG_ZMK_LOG_LEVEL);
  // #undef DBG_DIRECT
-@@ -283,7 +291,33 @@ static void ppt_app_receive_msg_cb(uint8_t *p_data, uint16_t len, sync_receive_i
+@@ -283,7 +291,32 @@ static void ppt_app_receive_msg_cb(uint8_t *p_data, uint16_t len, sync_receive_i
   * @return none
   * @retval void
   */
 +#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
 +static uint8_t event_count[5];
-+void orca_radio_pair_next(uint8_t attempt); /* src/orca_echo/radio_pair.c */
-+void orca_radio_pairing(bool active);
++void orca_radio_init(void); /* src/orca_echo/radio.c */
++void orca_radio_before_pairing(uint8_t attempt);
++void orca_radio_before_connecting(void);
 +
 +/* 9 bytes: status, bonded, 0, connected to a running computer, then how often each
 + * sync_event_t came. */
@@ -676,25 +662,30 @@ index 890e048..d4a9806 100644
 +        event_count[event]++;
 +    }
 +    if (event == SYNC_EVENT_PAIR_TIMEOUT) {
-+        orca_radio_pair_next(event_count[SYNC_EVENT_PAIR_TIMEOUT]);
-+    } else {
-+        orca_radio_pairing(false);
++        orca_radio_before_pairing(event_count[SYNC_EVENT_PAIR_TIMEOUT]);
 +    }
 +#endif
      switch (event) {
      case SYNC_EVENT_PAIRED: {
          DBG_DIRECT("[zmk_ppt_sync_event_cb] SYNC_EVENT_PAIRED");
-@@ -427,6 +461,9 @@ void keyboard_ppt_pair(void) {
+@@ -427,6 +460,9 @@ void keyboard_ppt_pair(void) {
                                                                 .transport = ZMK_TRANSPORT_PPT});
      keyboad_led_set_onoff(0);
      k_work_cancel_delayable(&sleep_work);
 +#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
-+    orca_radio_pairing(true);
++    orca_radio_before_pairing(0);
 +#endif
      if (true == ppt_pair()) {
          ppt_app_global_data.keyboard_ppt_status = KEYBOARD_PPT_STATUS_PAIRING;
      }
-@@ -448,6 +485,11 @@ void keyboard_ppt_reconnect(void) {
+@@ -444,10 +480,18 @@ void keyboard_ppt_reconnect(void) {
+         return;
+     }
+ 
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    orca_radio_before_connecting();
++#endif
+     if (true == ppt_reconnect()) {
          ppt_app_global_data.keyboard_ppt_status = KEYBOARD_PPT_STATUS_CONNECTING;
  
      } else {
@@ -706,7 +697,7 @@ index 890e048..d4a9806 100644
          k_work_reschedule(&sleep_work, K_MSEC(40000));
      }
  }
-@@ -474,6 +516,12 @@ void keyboard_ppt_stop_sync(void) {
+@@ -474,6 +518,13 @@ void keyboard_ppt_stop_sync(void) {
   * @retval void
   */
  void keyboard_ppt_set_sync_interval(void) {
@@ -714,11 +705,82 @@ index 890e048..d4a9806 100644
 +    /* As the keyboard's own firmware. */
 +    sync_time_set(SYNC_TIME_PARAM_CONNECT_INTERVAL, 1000);
 +    sync_time_set(SYNC_TIME_PARAM_CONNECT_INTERVAL_HIGH, 500);
++    orca_radio_init();
 +    return;
 +#endif
      uint32_t ppt_interval_time_us = PPT_REPORT_RATE_LEVEL_0;
      sync_time_set(SYNC_TIME_PARAM_CONNECT_INTERVAL, ppt_interval_time_us);
      sync_time_set(SYNC_TIME_PARAM_CONNECT_INTERVAL_HIGH, ppt_interval_time_us);
+diff --git a/app/src/ppt/ppt_send.c b/app/src/ppt/ppt_send.c
+index a884a2c..5d3c423 100644
+--- a/app/src/ppt/ppt_send.c
++++ b/app/src/ppt/ppt_send.c
+@@ -35,6 +35,8 @@ typedef struct {
+     ppt_packet_t packet;
+ } __packed zmk_ppt_report_t;
+ 
++#define ORCA_OPCODE_MOUSE 0x3f
++
+ void zmk_set_nkro_status(bool enable);
+ bool zmk_get_nkro_status(void);
+ 
+@@ -99,7 +101,7 @@ int zmk_ppt_send_keyboard_report(uint8_t *report, uint8_t len) {
+     if (!use_aes_enc) {
+         if (body->_reserved == 0) {
+             rep.packet.opcode = SYNC_OPCODE_KEYBOARD;
+-#ifdef CONFIG_REALTEK_USING_PPT_SYNC_SKN
++#if defined(CONFIG_REALTEK_USING_PPT_SYNC_SKN) && !CONFIG_SHIELD_ORCA_ECHO_RIGHT
+             uint8_t buf[16] = {0};
+             buf[0] = report[0];
+             memcpy(&buf[1], report + 2, len - 2); // skip reserve byte;
+@@ -123,13 +125,15 @@ int zmk_ppt_send_keyboard_report(uint8_t *report, uint8_t len) {
+ 
+         if (body->_reserved == 0) {
+             rep.packet.opcode = SYNC_OPCODE_STD_KEYBOARD_ENCRYPTION_DATA;
+-#ifdef CONFIG_REALTEK_USING_PPT_SYNC_SKN
++#if defined(CONFIG_REALTEK_USING_PPT_SYNC_SKN) && !CONFIG_SHIELD_ORCA_ECHO_RIGHT
+             uint8_t buf[16] = {0};
+             buf[0] = report[0];
+             memcpy(&buf[1], report + 2, len - 2); // skip reserve byte;
+             aes128_ecb_encrypt(buf, tmp_pub_usekeys, rep.packet.enc_payload);
+ #else
+-            aes128_ecb_encrypt(report, tmp_pub_usekeys, rep.packet.enc_payload);
++            uint8_t text[16] = {0};
++            memcpy(text, report, MIN(len, sizeof(text)));
++            aes128_ecb_encrypt(text, tmp_pub_usekeys, rep.packet.enc_payload);
+ #endif
+         } else {
+             rep.packet.opcode = SYNC_OPCODE_ALL_KEYBOARD_ENCRYPTION_DATA;
+@@ -178,7 +182,9 @@ int zmk_ppt_send_consumer_report(uint8_t *report, uint8_t len) {
+ int zmk_ppt_send_mouse_report(uint8_t *report, uint8_t len) {
+ 
+     zmk_ppt_report_t rep;
+-    rep.packet.opcode = SYNC_OPCODE_MOUSE;
++    /* With 16 bits for each axis, the receiver knows it by another number. */
++    rep.packet.opcode =
++        IS_ENABLED(CONFIG_SHIELD_ORCA_ECHO_RIGHT) ? ORCA_OPCODE_MOUSE : SYNC_OPCODE_MOUSE;
+     memcpy(rep.packet.plain_payload, report, len);
+     if (!zmk_ppt_is_ready())
+         return -1;
+@@ -237,7 +243,7 @@ void poll_timer_expiry_function(struct k_timer *timer) {
+             uint8_t len = 0;
+             switch (opcode) {
+             case SYNC_OPCODE_KEYBOARD:
+-#ifdef CONFIG_REALTEK_USING_PPT_SYNC_SKN
++#if defined(CONFIG_REALTEK_USING_PPT_SYNC_SKN) && !CONFIG_SHIELD_ORCA_ECHO_RIGHT
+                 len = 1 + 1 + 7;
+ #else
+                 len = 1 + 1 + 8;
+@@ -256,7 +262,8 @@ void poll_timer_expiry_function(struct k_timer *timer) {
+                 len = 1 + 1 + 1 + 20;
+                 break;
+             case SYNC_OPCODE_MOUSE:
+-                len = 1 + 1 + 5;
++            case ORCA_OPCODE_MOUSE:
++                len = 1 + 1 + sizeof(struct zmk_hid_mouse_report_body);
+                 break;
+             case 0x41: // device info;
+                 len = 1 + 1 + 4;
 diff --git a/app/src/usb.c b/app/src/usb.c
 index 30634f8..2fcce67 100644
 --- a/app/src/usb.c

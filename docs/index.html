@@ -146,6 +146,11 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);c
 #flash progress{width:100%;height:12px;margin-top:14px;accent-color:var(--accent)}
 #flashText.bad{color:var(--bad)}
 dialog input{width:100%;margin-top:12px}
+#guide{width:min(620px,94vw);max-height:90vh;overflow:auto}
+#guide h3{margin:16px 0 4px;font-size:14px}
+#guide ol{margin:4px 0;padding-left:1.5em}
+#guide li{margin:5px 0}
+#guide a{color:inherit;text-decoration:underline}
 dialog::backdrop{background:#0008}
 dialog .row{justify-content:flex-end;margin:16px 0 0}
 /* On a desktop window everything fits without scrolling the page: the board takes the height that the choices leave. */
@@ -194,7 +199,8 @@ main{display:flex;flex-direction:column;padding:4px 18px 14px;min-height:0}
   </ol>
   <button id="connect" class="primary">接続する</button>
   <button id="flashFirst">ファームを書き込む</button>
-  <p id="support" class="note" style="margin-top:14px">自作ファーム専用です。変更はすぐ反映され、キーボードに保存されます。</p>
+  <button id="guideFirst">自作ファームの入れ方</button>
+  <p id="support" class="note" style="margin-top:14px">非公式の自作ファーム専用です。公式ファームのままなら、先に「自作ファームの入れ方」を見てください。変更はすぐ反映され、キーボードに保存されます。</p>
 </section>
 
 <div id="app" hidden>
@@ -239,11 +245,34 @@ main{display:flex;flex-direction:column;padding:4px 18px 14px;min-height:0}
 <dialog id="flash" aria-labelledby="flashTitle">
   <h2 id="flashTitle">ファームを書き込む</h2>
   <p class="note" style="margin:4px 0 12px">右手だけをUSBで直接つなぎ、Launcherは閉じてください。書き換えるのは右手のメインのマイコンだけです。</p>
-  <div class="row" style="justify-content:flex-start;margin:0"><button id="flashPick">ファイルを選ぶ（.bin）</button><button id="flashStock">公式ファーム 1.0.1 を取得</button></div>
+  <div class="row" style="justify-content:flex-start;margin:0"><button id="flashPick">ファイルを選ぶ（.bin）</button><button id="flashStock">公式ファーム 1.0.1 を取得</button><button id="guideOpen">.bin の作り方</button></div>
   <div id="flashInfo" class="set" style="margin-top:10px" hidden></div>
   <progress id="flashBar" max="1" value="0" hidden></progress>
   <p id="flashText" role="status" style="margin-top:10px"></p>
   <div class="row"><button id="flashClose">閉じる</button><button id="flashGo" class="primary" hidden></button></div>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <h2 id="guideTitle">自作ファームの入れ方</h2>
+  <p class="note">Keychron公式ではない、ZMKのファームです。書き込みに失敗すると動かなくなるおそれがあり、保証も受けられなくなる可能性があります。自己責任で使ってください。確認したのは日本版（3434:048D）だけです。</p>
+  <h3>1. ファームを作る</h3>
+  <p class="note">再配布の条件がはっきりしない部品が入るため、完成品は配布していません。GitHubの無料アカウントで、各自が作ります。</p>
+  <ol>
+    <li><a href="https://github.com/shakushakupanda/zmk-config-orca-echo/generate" target="_blank" rel="noopener">このひな型</a>から、自分のリポジトリを作る。必ず<strong>Private</strong>を選ぶ（公開だとダウンロードできません）</li>
+    <li>作ったリポジトリの「Actions」→「Build firmware」→「Run workflow」を押す</li>
+    <li>数分で終わったら実行結果を開き、下の「Artifacts」から<code>orca_echo_right</code>をダウンロードする</li>
+    <li>zipを展開して、<code>orca_echo_right.bin</code>を取り出す</li>
+  </ol>
+  <h3>2. 書き込む</h3>
+  <ol>
+    <li>右手だけをUSBで直接つなぎ、Keychron Launcherを閉じる</li>
+    <li>この画面の「ファームを書き込む」で<code>orca_echo_right.bin</code>を選び、「転送して検証する」を押す</li>
+    <li>検証に通ったら「入れ替える」を押す。<strong>終わるまでUSBを抜かない</strong></li>
+    <li>「接続する」を押して、キーマップを設定する</li>
+  </ol>
+  <h3>公式ファームに戻すとき</h3>
+  <p class="note">「公式ファームに戻す」（接続前なら「ファームを書き込む」→「公式ファーム 1.0.1 を取得」）で書き込み、そのあとKeychron Launcherでリセットします。</p>
+  <p class="note">くわしくは<a href="https://github.com/shakushakupanda/zmk-config-orca-echo#readme" target="_blank" rel="noopener">GitHubの説明</a>にあります。</p>
+  <div class="row"><button id="guideClose">閉じる</button></div>
 </dialog>
 <input id="bin" type="file" accept=".bin" hidden>
 <input id="file" type="file" accept=".json,application/json" hidden>
@@ -1002,7 +1031,11 @@ async function renderHost() {
     if (r[30] === 2) {
       const state = ["未接続", "ペアリング中", "ペアリング済み", "接続を試行中", "接続中", "接続中", "切断"][r[21]] ?? r[21];
       link.textContent = `2.4GHz：${state}、相手の登録${r[22] ? "あり" : "なし"}（記録 ${[...r.slice(21, 30)].join("-")}）`;
-      request([0xe3]).then(q => { if (q[0] === 0xe3 && q[1] === 2) { const n = q[6] | q[7] << 8; link.textContent += `、応答だけ ${q[8] | q[9] << 8}回、返事 ${n}回${n ? `（方式${q[3]}、検査${q[5] ? "OK" : "NG"}、${q[4]}バイト：${[...q.slice(10, 10 + Math.min(q[4], 20))].map(b => b.toString(16).padStart(2, "0")).join(" ")}）` : ""}`; } }).catch(() => {});
+      request([0xe3]).then(q => {
+        if (q[0] !== 0xe3 || q[1] !== 3) return;
+        const count = i => q[i] | q[i + 1] << 8;
+        link.textContent += `、方式 ${q[2] + 1}、状態 ${q[3]}-${q[4]}-${q[5]}、チャンネル ${q[6]}、受信 ${count(7) + (q[9] << 16)}回（壊れ ${count(10)}、別の宛先 ${count(12)}）${q[14] ? `、ペアリングの返事 ${q[14]}バイト：${[...q.slice(15, 15 + Math.min(q[14], 16))].map(b => b.toString(16).padStart(2, "0")).join(" ")}` : ""}`;
+      }).catch(() => {});
       return;
     }
     if (!r[2]) return;
@@ -1113,6 +1146,8 @@ function flashView(step, text = "", bad = false) {
 function flashOpen() { image = null; $("flashInfo").hidden = true; flashView("idle"); $("flash").showModal(); }
 async function flashEnd() { updater?.release(); if (updater?.port.opened) await updater.port.close().catch(() => {}); updater = null; }
 $("flashOpen").onclick = $("flashFirst").onclick = flashOpen;
+$("guideFirst").onclick = $("guideOpen").onclick = () => { $("guide").showModal(); $("guide").scrollTop = 0; };
+$("guideClose").onclick = () => $("guide").close();
 $("flashPick").onclick = () => { $("bin").value = ""; $("bin").click(); };
 async function chooseImage(name, read) {
   image = null; $("flashInfo").hidden = true;
@@ -1169,7 +1204,7 @@ async function waitForSwap() {
   while (!back && Date.now() - began < 60000) { $("flashText").textContent = `入れ替えています（${Math.floor((Date.now() - began) / 1000)}秒）。絶対にUSBを抜かないでください。`; await new Promise(r => setTimeout(r, 500)); }
   navigator.hid.removeEventListener("disconnect", left); navigator.hid.removeEventListener("connect", came);
   await flashEnd();
-  if (image.stock) return flashView("finished", back ? "公式ファームに戻りました。" : "1分たちました。キーを打てれば、公式ファームに戻っています。打てないときは、USBを抜かずにもう少し待ってください。");
+  if (image.stock) return flashView("finished", back ? "公式ファームに戻りました。続けて Keychron Launcher を開き、キーボードをリセットすると元通りです。" : "1分たちました。キーを打てれば、公式ファームに戻っています。続けて Keychron Launcher を開き、キーボードをリセットすると元通りです。打てないときは、USBを抜かずにもう少し待ってください。");
   flashView("done", back ? "書き込みが終わりました。" : "1分たちました。キーを打てれば完了です。「接続する」を押してください。打てないときは、USBを抜かずにもう少し待ってください。");
 }
 $("flashClose").onclick = async () => { const ready = flashStep === "ready"; await flashEnd(); flashView("idle"); $("flash").close(); if (ready) say("入れ替えずに終わりました。USBを一度挿し直してください。"); };
