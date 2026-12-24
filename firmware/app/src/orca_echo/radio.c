@@ -45,7 +45,6 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define SEQUENCE 0x03
 #define FIRST_PART 0x04
 #define MORE_PARTS 0x08
-#define DEVICE_SHIFT 5 /* top bits, from the receiver: which of its devices is meant */
 
 #define WHITENING 0x9C
 #define CRC_BYTES 2
@@ -128,11 +127,11 @@ extern struct {
 
 static const uint8_t default_channels[CHANNELS] = {32, 47, 62, 77, 7, 22, 37, 52, 42, 57, 72, 13};
 
-/* The first is what the keyboard's own firmware sends. */
+/* The receiver has answered the first so far. The second is what the keyboard's own firmware sends. */
 static const struct {
     uint16_t protocol;
     uint16_t features;
-} forms[] = {{3, 0x0303}, {3, 0x0203}, {1, 0x0003}};
+} forms[] = {{1, 0x0003}, {3, 0x0303}, {3, 0x0203}};
 static uint8_t form;
 
 /* Kept in flash along with the library's own record of the address. */
@@ -147,7 +146,8 @@ static struct pairing offered; /* from the last answer */
 static struct {
     uint32_t good;
     uint32_t bad;
-    uint32_t other_device;
+    uint8_t header;
+    uint8_t answer_form;
     uint8_t answer_length;
     uint8_t answer[16];
 } seen;
@@ -325,10 +325,9 @@ static uint16_t receive(uint16_t result) {
         return result | RESULT_BAD_CRC;
     }
     whiten(frame, size);
-    if (ROLE == ROLE_PAIRED && frame[0] >> DEVICE_SHIFT != paired.device) {
-        seen.other_device++;
-        return result | RESULT_BAD_CRC;
-    }
+    /* The top bits say something about the receiver's devices. They do not match the number in its
+     * answer, and are of no use here, as the address is this keyboard's own. */
+    seen.header = frame[0];
     seen.good++;
     translated.good = true;
     translated.sequence = frame[0] & SEQUENCE;
@@ -337,6 +336,7 @@ static uint16_t receive(uint16_t result) {
     const uint8_t count = size - 1;
 
     if (ROLE == ROLE_PAIRING && data[0] == OPCODE_PAIR_ANSWER) {
+        seen.answer_form = form;
         seen.answer_length = size;
         memset(seen.answer, 0, sizeof(seen.answer));
         memcpy(seen.answer, frame, MIN(size, sizeof(seen.answer)));
@@ -526,9 +526,9 @@ void orca_radio_before_connecting(void) {
 }
 
 /* Bytes 1..: format, form of the request, the library's state, role and step, channel, then how
- * many packets were good, broken and for another device, and the last answer to a request. */
+ * many packets were good and broken, the last header, which form was answered and the answer. */
 void orca_radio_diag(uint8_t *data) {
-    data[1] = 3;
+    data[1] = 4;
     data[2] = form;
     data[3] = STATE;
     data[4] = ROLE;
@@ -536,7 +536,8 @@ void orca_radio_diag(uint8_t *data) {
     data[6] = sync_ctx.current;
     sys_put_le24(seen.good, &data[7]);
     sys_put_le16(MIN(seen.bad, UINT16_MAX), &data[10]);
-    sys_put_le16(MIN(seen.other_device, UINT16_MAX), &data[12]);
+    data[12] = seen.header;
+    data[13] = seen.answer_form;
     data[14] = seen.answer_length;
     memcpy(&data[15], seen.answer, sizeof(seen.answer));
 }
