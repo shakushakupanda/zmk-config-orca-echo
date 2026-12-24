@@ -879,27 +879,28 @@ function renderHolding() {
       count ? button("個別の判定をすべて標準に戻す", guard(async () => { for (let p = 0; p < KEYS; p++) if (flavors[p]) { await request([0xd9, p, 0]); flavors[p] = 0; } renderPane(); say("標準に戻しました"); })) : null));
 }
 /* ---- the path of the ball: without the correction, and as the cursor moves ---- */
-const TRACE = {w: 400, h: 270, pause: 800, max: 4000, enough: 150};
-let trace = {steps: [], last: null, at: 0, mount: 65}, traceParts = null, tracing = false;
+const TRACE = {w: 400, h: 270, pause: 150, forget: 2000, strokes: 6, max: 2000, enough: 150};
+/* Every stroke starts at the centre: a new one after each stop, all anew after a longer one. */
+let trace = {strokes: [], last: null, at: 0, mount: 65}, traceParts = null, tracing = false;
 /** The rotation the firmware does; y points down for both. */
 const turned = ([x, y], degrees) => { const a = degrees * Math.PI / 180; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; };
 /** How far the corrected line is from the nearest axis: positive turns clockwise. Rolling to and fro is fine. */
 function traceError() {
   let xx = 0, yy = 0, xy = 0, length = 0;
-  for (const s of trace.steps) { const [x, y] = turned(s, trace.mount + signed(config[F.angle])); xx += x * x; yy += y * y; xy += x * y; length += Math.hypot(x, y); }
+  for (const s of trace.strokes.flat()) { const [x, y] = turned(s, trace.mount + signed(config[F.angle])); xx += x * x; yy += y * y; xy += x * y; length += Math.hypot(x, y); }
   if (length < TRACE.enough) return null;
   const angle = Math.atan2(2 * xy, xx - yy) * 90 / Math.PI, sideways = Math.abs(angle) <= 45;     // of the main direction, -90 to 90
   return {sideways, error: Math.round(sideways ? angle : angle > 0 ? angle - 90 : angle + 90)};
 }
 function drawTrace() {
   if (!traceParts?.raw.isConnected) return;
-  const line = degrees => { let x = 0, y = 0; return [[0, 0], ...trace.steps.map(s => { const [a, b] = turned(s, degrees); return [x += a, y += b]; })]; };
-  const correction = signed(config[F.angle]), raw = line(trace.mount), out = line(trace.mount + correction), all = [...raw, ...out];
+  const lines = degrees => trace.strokes.map(steps => { let x = 0, y = 0; return [[0, 0], ...steps.map(s => { const [a, b] = turned(s, degrees); return [x += a, y += b]; })]; });
+  const correction = signed(config[F.angle]), raw = lines(trace.mount), out = lines(trace.mount + correction), all = [...raw, ...out].flat();
   const reach = i => all.reduce((m, p) => Math.max(m, Math.abs(p[i])), 1), scale = Math.min(1, (TRACE.w / 2 - 14) / reach(0), (TRACE.h / 2 - 14) / reach(1));
-  const path = points => points.length > 1 ? "M" + points.map(([x, y]) => (TRACE.w / 2 + x * scale).toFixed(1) + " " + (TRACE.h / 2 + y * scale).toFixed(1)).join("L") : "";
+  const path = strokes => strokes.map(points => "M" + points.map(([x, y]) => (TRACE.w / 2 + x * scale).toFixed(1) + " " + (TRACE.h / 2 + y * scale).toFixed(1)).join("L")).join("");
   traceParts.raw.setAttribute("d", path(raw)); traceParts.out.setAttribute("d", path(out));
   const found = traceError(), fits = found && Math.abs(correction - found.error) <= 45;
-  traceParts.text.textContent = !found ? "ボールを真横へまっすぐ、何度か往復させてください。" : found.error === 0 ? `補正後の線は、ほぼ${found.sideways ? "真横" : "真縦"}です。` : `補正後の線は、${found.sideways ? "真横" : "真縦"}から${found.error > 0 ? "時計回り" : "反時計回り"}に ${Math.abs(found.error)}° ずれています。`;
+  traceParts.text.textContent = !found ? "ボールを真横へまっすぐ転がしてください。止めるたびに中心へ戻ります。" : found.error === 0 ? `補正後の線は、ほぼ${found.sideways ? "真横" : "真縦"}です。` : `補正後の線は、${found.sideways ? "真横" : "真縦"}から${found.error > 0 ? "時計回り" : "反時計回り"}に ${Math.abs(found.error)}° ずれています。`;
   traceParts.fit.disabled = !found || !found.error || !fits; traceParts.fit.textContent = found ? `この線を${found.sideways ? "真横" : "真縦"}に合わせる` : "この線に合わせる";
 }
 async function watchBall() {
@@ -912,8 +913,10 @@ async function watchBall() {
       const move = old && [now[0] - old[0] | 0, now[1] - old[1] | 0];
       if (move && (move[0] || move[1])) {
         const time = performance.now();
-        if (time - trace.at > TRACE.pause || trace.steps.length >= TRACE.max) trace.steps = [];
-        trace.at = time; trace.steps.push(move); drawTrace();
+        const rest = time - trace.at, last = trace.strokes.at(-1);
+        if (rest > TRACE.forget) trace.strokes = [];
+        if (!last || rest > TRACE.pause || last.length >= TRACE.max) trace.strokes = [...trace.strokes.slice(1 - TRACE.strokes), []];
+        trace.at = time; trace.strokes.at(-1).push(move); drawTrace();
       }
       await new Promise(r => setTimeout(r, 8));
     }
@@ -928,7 +931,7 @@ function tracePanel() {
   const text = el("p", {className: "note", style: "margin:4px 0 8px"}); text.setAttribute("aria-live", "polite");
   traceParts = {raw: box.querySelector(".raw"), out: box.querySelector(".out"), text, fit};
   return el("div", {}, heading("向き"), box, legend("補正前", "var(--sub)", `補正が0°のときの動きです。センサの取り付け角${trace.mount}°は回してあります`), legend("補正後（カーソル）", "var(--accent)", ""), text,
-    el("div", {className: "row"}, fit, button("線を消す", () => { trace.steps = []; drawTrace(); })), angle);
+    el("div", {className: "row"}, fit, button("線を消す", () => { trace.strokes = []; drawTrace(); })), angle);
 }
 function renderBall() {
   $("ball").replaceChildren(el("div", {className: "ballpane"}, tracePanel(), el("div", {}, heading("カーソル"),
