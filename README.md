@@ -1,21 +1,26 @@
 # zmk-config-orca-echo
 
-Keychron Orca echo を USB 接続で使うための、非公式の ZMK ファームウェアです。Keychron とは関係ありません。
+Keychron Orca echo を USB と Bluetooth で使うための、非公式の ZMK ファームウェアです。Keychron とは関係ありません。
+
+**設定画面（Orca echo Studio）：<https://shakushakupanda.github.io/zmk-config-orca-echo/>**（Chrome か Edge で開きます）
 
 > [!WARNING]
 > - **自己責任で使ってください。** 書き込みに失敗すると、キーボードが動かなくなるおそれがあります。保証も受けられなくなる可能性があります。
 > - 確認したのは**日本版（USB ID `3434:048D`）だけ**です。
-> - **Bluetooth、2.4GHz、LED は動きません。** 純正ファームに戻せば使えます。
-> - 純正への書き戻しの手順は用意していますが、実機ではまだ確認していません。
+> - **2.4GHz はまだ使えません**（開発中）。純正ファームに戻せば使えます。
+> - **無線のときも自動で電源が切れません。** 電池が早く減るので、使わないときはスイッチを切ってください。
+> - 純正への書き戻しは用意していますが、実機ではまだ確認していません。
 
 ## できること
 
 - 左右のキー、トラックボール、左右のパッド、左手のホイール
 - 最大16レイヤー、コンボ（24個）、マクロ（16個、各96手順）、mod-tap / layer-tap（クリックにも長押しを付けられます）
-- 自動マウスレイヤー、ボールでのスクロール
+- 自動マウスレイヤー、ボールでのスクロール、精密モード、余韻のあるなめらかなスクロール
+- Bluetooth で3台まで登録して切り替え
+- 相手の OS に合わせて中身が変わるショートカットキー（コピーなら Mac は ⌘C、Windows は Ctrl+C）
 - つないだ相手の OS（Windows、Mac、Linux）に合わせて、最初のレイヤーを切り替え
 - 充電中は赤い LED を点灯
-- ブラウザの設定画面（`docs/index.html`）から、キーマップ、コンボ、マクロ、flavor、DPI などを変更
+- ブラウザの[設定画面](https://shakushakupanda.github.io/zmk-config-orca-echo/)から、キーマップ、コンボ、マクロ、flavor、DPI などを変更
 
 書き換えるのは右手のメインのマイコンだけです。左手と無線用のマイコンは純正のまま使います。
 
@@ -34,7 +39,7 @@ Keychron Orca echo を USB 接続で使うための、非公式の ZMK ファー
 ## 書き込む
 
 1. 右手だけを USB で直接つなぎ、Keychron Launcher を閉じる
-2. Chrome か Edge で `docs/index.html` を開き、「ファームを書き込む」から `orca_echo_right.bin` を選ぶ
+2. Chrome か Edge で[設定画面](https://shakushakupanda.github.io/zmk-config-orca-echo/)を開き、「ファームを書き込む」から `orca_echo_right.bin` を選ぶ
 3. 検証に通ったら「入れ替える」を押し、**終わるまで USB を抜かない**
 
 コマンドでも書き込めます。
