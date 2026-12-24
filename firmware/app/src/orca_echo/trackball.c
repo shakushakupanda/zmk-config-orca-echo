@@ -64,6 +64,7 @@
 #define DIAG_COMMAND_LINK_SENSOR 0xD3
 #define DIAG_COMMAND_HOST_OS 0xDA
 #define DIAG_COMMAND_WIRELESS 0xE2
+#define DIAG_COMMAND_RADIO_PAIR 0xE3
 #define CONFIG_COMMAND_FIRST 0xD4
 #define CONFIG_COMMAND_LAST 0xD9
 #define DIAG_REVISION 2 /* 2 added the totals at byte 21 */
@@ -600,6 +601,7 @@ bool orca_device_command(uint8_t *data, uint8_t length) {
                                   : data[0] == DIAG_COMMAND_LINK_SENSOR ? orca_link_sensor_diag
                                   : data[0] == DIAG_COMMAND_HOST_OS     ? orca_host_os_diag
                                   : data[0] == DIAG_COMMAND_WIRELESS    ? orca_wireless_diag
+                                  : data[0] == DIAG_COMMAND_RADIO_PAIR  ? orca_radio_pair_diag
                                                                         : NULL;
 
     if (fill) {

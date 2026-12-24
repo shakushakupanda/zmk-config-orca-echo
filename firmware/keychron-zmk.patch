@@ -2,7 +2,7 @@ Changes to https://github.com/Keychron/zmk, commit 7f8d16732a3782e237915bff30a1f
 MIT License, Copyright (c) 2020 The ZMK Contributors.
 
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index 884b3d3..69f395d 100644
+index 884b3d3..c2f1bd8 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -180,7 +180,10 @@ add_subdirectory_ifdef(CONFIG_SETTINGS src/settings/)
@@ -28,7 +28,7 @@ index 884b3d3..69f395d 100644
  # rgb_matrix_drivers.c
  zephyr_code_relocate(FILES src/rgb/rgb_matrix_drivers.c LOCATION ITCM)
  # battery.c
-@@ -239,6 +244,33 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
+@@ -239,6 +244,35 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
  target_sources_ifdef(CONFIG_ZMK_SSD1306 app PRIVATE src/disp.c)
  target_sources(app PRIVATE src/gatt_disc.c)
  
@@ -41,6 +41,8 @@ index 884b3d3..69f395d 100644
 +  target_sources(app PRIVATE src/orca_echo/status_led.c)
 +  target_sources(app PRIVATE src/orca_echo/wireless.c)
 +  target_sources(app PRIVATE src/orca_echo/os_keys.c)
++  target_sources(app PRIVATE src/orca_echo/radio_pair.c)
++  zephyr_ld_options(-Wl,--wrap=ppt_push_tx_data -Wl,--wrap=ppt_pop_rx_fifo)
 +  target_sources(app PRIVATE src/orca_echo/combo_store.c)
 +  target_sources(app PRIVATE src/orca_echo/host_os.c)
 +  target_sources(app PRIVATE src/orca_echo/keycode.c)
@@ -626,7 +628,7 @@ index c3d3971..f336d1c 100644
          user_set_scan_period(10);
      } else {
 diff --git a/app/src/ppt/keyboard_ppt_app.c b/app/src/ppt/keyboard_ppt_app.c
-index 890e048..f44edcf 100644
+index 890e048..7051d99 100644
 --- a/app/src/ppt/keyboard_ppt_app.c
 +++ b/app/src/ppt/keyboard_ppt_app.c
 @@ -23,7 +23,15 @@
@@ -645,7 +647,7 @@ index 890e048..f44edcf 100644
  
  LOG_MODULE_DECLARE(zmk, 4); // CONFIG_ZMK_LOG_LEVEL);
  // #undef DBG_DIRECT
-@@ -283,7 +291,37 @@ static void ppt_app_receive_msg_cb(uint8_t *p_data, uint16_t len, sync_receive_i
+@@ -283,7 +291,44 @@ static void ppt_app_receive_msg_cb(uint8_t *p_data, uint16_t len, sync_receive_i
   * @return none
   * @retval void
   */
@@ -653,6 +655,8 @@ index 890e048..f44edcf 100644
 +/* The keyboard's own firmware uses 1000 and 500 us, the other keyboards of this tree 250. Which
 + * of them the receiver takes from this library is not known, so attempts take turns. */
 +static bool other_interval;
++void orca_radio_pair_next(uint8_t attempt); /* src/orca_echo/radio_pair.c */
++void orca_radio_pairing(bool active);
 +static uint8_t event_count[5];
 +
 +static void try_other_interval(void) {
@@ -679,11 +683,26 @@ index 890e048..f44edcf 100644
 +    if (event == SYNC_EVENT_PAIR_TIMEOUT || event == SYNC_EVENT_CONNECT_TIMEOUT) {
 +        try_other_interval();
 +    }
++    if (event == SYNC_EVENT_PAIR_TIMEOUT) {
++        orca_radio_pair_next(event_count[SYNC_EVENT_PAIR_TIMEOUT]);
++    } else {
++        orca_radio_pairing(false);
++    }
 +#endif
      switch (event) {
      case SYNC_EVENT_PAIRED: {
          DBG_DIRECT("[zmk_ppt_sync_event_cb] SYNC_EVENT_PAIRED");
-@@ -448,6 +486,11 @@ void keyboard_ppt_reconnect(void) {
+@@ -427,6 +472,9 @@ void keyboard_ppt_pair(void) {
+                                                                .transport = ZMK_TRANSPORT_PPT});
+     keyboad_led_set_onoff(0);
+     k_work_cancel_delayable(&sleep_work);
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    orca_radio_pairing(true);
++#endif
+     if (true == ppt_pair()) {
+         ppt_app_global_data.keyboard_ppt_status = KEYBOARD_PPT_STATUS_PAIRING;
+     }
+@@ -448,6 +496,11 @@ void keyboard_ppt_reconnect(void) {
          ppt_app_global_data.keyboard_ppt_status = KEYBOARD_PPT_STATUS_CONNECTING;
  
      } else {
@@ -695,7 +714,7 @@ index 890e048..f44edcf 100644
          k_work_reschedule(&sleep_work, K_MSEC(40000));
      }
  }
-@@ -474,6 +517,13 @@ void keyboard_ppt_stop_sync(void) {
+@@ -474,6 +527,13 @@ void keyboard_ppt_stop_sync(void) {
   * @retval void
   */
  void keyboard_ppt_set_sync_interval(void) {
