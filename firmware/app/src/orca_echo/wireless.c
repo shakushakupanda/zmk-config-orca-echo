@@ -38,9 +38,10 @@ static void stop_unused_usb(struct k_work *work) {
 static K_WORK_DELAYABLE_DEFINE(usb_work, stop_unused_usb);
 
 bool zmk_ble_active_conn_info(struct bt_conn_info *info); /* src/ble.c */
+void zmk_ppt_diag(uint8_t *data); /* src/ppt/keyboard_ppt_app.c */
 
 /* Bytes 1..: format, connected, then the interval in steps of 1.25 ms, skipped events, timeout in
- * steps of 10 ms, and what orca_wireless_delay tells. */
+ * steps of 10 ms, and what orca_wireless_delay and zmk_ppt_diag tell. */
 void orca_wireless_diag(uint8_t *data) {
     struct bt_conn_info info;
 
@@ -52,6 +53,8 @@ void orca_wireless_diag(uint8_t *data) {
         sys_put_le16(info.le.timeout, &data[7]);
     }
     orca_wireless_delay(&data[9]);
+    zmk_ppt_diag(&data[21]);
+    data[30] = zmk_endpoints_selected().transport;
 }
 
 static int on_switch(const zmk_event_t *eh) {

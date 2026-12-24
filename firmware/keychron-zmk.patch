@@ -590,7 +590,7 @@ index c3d3971..f336d1c 100644
          user_set_scan_period(10);
      } else {
 diff --git a/app/src/ppt/keyboard_ppt_app.c b/app/src/ppt/keyboard_ppt_app.c
-index 890e048..af052aa 100644
+index 890e048..f44edcf 100644
 --- a/app/src/ppt/keyboard_ppt_app.c
 +++ b/app/src/ppt/keyboard_ppt_app.c
 @@ -23,7 +23,15 @@
@@ -609,6 +609,70 @@ index 890e048..af052aa 100644
  
  LOG_MODULE_DECLARE(zmk, 4); // CONFIG_ZMK_LOG_LEVEL);
  // #undef DBG_DIRECT
+@@ -283,7 +291,37 @@ static void ppt_app_receive_msg_cb(uint8_t *p_data, uint16_t len, sync_receive_i
+  * @return none
+  * @retval void
+  */
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++/* The keyboard's own firmware uses 1000 and 500 us, the other keyboards of this tree 250. Which
++ * of them the receiver takes from this library is not known, so attempts take turns. */
++static bool other_interval;
++static uint8_t event_count[5];
++
++static void try_other_interval(void) {
++    other_interval = !other_interval;
++    keyboard_ppt_set_sync_interval();
++}
++
++/* 9 bytes: status, bonded, interval in use, connected to a running computer, then how often each
++ * sync_event_t came. */
++void zmk_ppt_diag(uint8_t *data) {
++    data[0] = ppt_app_global_data.keyboard_ppt_status;
++    data[1] = ppt_app_global_data.is_ppt_bond;
++    data[2] = other_interval;
++    data[3] = ppt_usb_state;
++    memcpy(&data[4], event_count, sizeof(event_count));
++}
++#endif
++
+ void zmk_ppt_sync_event_cb(sync_event_t event) {
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    if (event < sizeof(event_count)) {
++        event_count[event]++;
++    }
++    if (event == SYNC_EVENT_PAIR_TIMEOUT || event == SYNC_EVENT_CONNECT_TIMEOUT) {
++        try_other_interval();
++    }
++#endif
+     switch (event) {
+     case SYNC_EVENT_PAIRED: {
+         DBG_DIRECT("[zmk_ppt_sync_event_cb] SYNC_EVENT_PAIRED");
+@@ -448,6 +486,11 @@ void keyboard_ppt_reconnect(void) {
+         ppt_app_global_data.keyboard_ppt_status = KEYBOARD_PPT_STATUS_CONNECTING;
+ 
+     } else {
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++        /* Never paired: there is nothing to look for. */
++        raise_zmk_led_state_changed((struct zmk_led_state_changed){
++            .led_state = LED_PEER_STATE_DISCONNECTED, .transport = ZMK_TRANSPORT_PPT});
++#endif
+         k_work_reschedule(&sleep_work, K_MSEC(40000));
+     }
+ }
+@@ -474,6 +517,13 @@ void keyboard_ppt_stop_sync(void) {
+  * @retval void
+  */
+ void keyboard_ppt_set_sync_interval(void) {
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    if (other_interval) {
++        sync_time_set(SYNC_TIME_PARAM_CONNECT_INTERVAL, 1000);
++        sync_time_set(SYNC_TIME_PARAM_CONNECT_INTERVAL_HIGH, 500);
++        return;
++    }
++#endif
+     uint32_t ppt_interval_time_us = PPT_REPORT_RATE_LEVEL_0;
+     sync_time_set(SYNC_TIME_PARAM_CONNECT_INTERVAL, ppt_interval_time_us);
+     sync_time_set(SYNC_TIME_PARAM_CONNECT_INTERVAL_HIGH, ppt_interval_time_us);
 diff --git a/app/src/usb.c b/app/src/usb.c
 index 30634f8..2fcce67 100644
 --- a/app/src/usb.c

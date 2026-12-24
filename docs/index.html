@@ -404,7 +404,7 @@ let layers = [], names = [], layer = 0, selected = null, slot = "tap", tab = "ke
 let layerBase = null, clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
 /* Combos: {keys, code, layers, timeout, idle, slow}; macros: lists of [kind, value]. null: the firmware has none. */
 let combos = null, comboAt = null, macros = null, macroAt = 0, macroNames = [], stepKind = 0, stepsMax = 0;
-const WIRELESS = [[0x7e00, "Bluetooth 1"], [0x7e01, "Bluetooth 2"], [0x7e02, "Bluetooth 3"]], wirelessName = c => WIRELESS.find(([w]) => w === c)?.[1];
+const WIRELESS = [[0x7e00, "Bluetooth 1"], [0x7e01, "Bluetooth 2"], [0x7e02, "Bluetooth 3"], [0x7e04, "2.4GHz"]], wirelessName = c => WIRELESS.find(([w]) => w === c)?.[1];
 const MACRO = 0x7700, macroName = i => macroNames[i] || "マクロ" + (i + 1);
 const paired = () => layers.length === MONA2.length;   // even layers sit on WIN, odd ones on MAC
 const layerName = l => names[l] || (paired() ? MONA2[l] : l === 0 ? "ベース" : l <= 2 ? "Fn" + l : "レイヤー" + l);
@@ -573,7 +573,7 @@ function holdNote(now) {
   if (now.kind === "none") return "長押しを付けるには、先に短く押したときのキーを選んでください。";
   if (now.kind === "macro") return "マクロのキーには、長押しを付けられません。";
   if (now.kind === "os") return "OS別のショートカットには、長押しを付けられません。";
-  if (now.kind === "wireless") return "短く押すと、その相手に切り替えます。3秒押し続けると、新しい相手とペアリングします。スライドスイッチがBTのときだけ効きます。";
+  if (now.kind === "wireless") return "短く押すと、その相手に切り替えます。3秒押し続けると、新しい相手とペアリングします。Bluetoothのキーはスライドスイッチが「BT」、2.4GHzのキーは「2.4G」のときだけ効きます。";
   if (now.kind !== "key") return now.kind === "other" ? "この割り当てには、長押しを付けられません。" : now.layerKind[0] === 0x5220 && now.layer < 16 && clickHold ? "押している間だけの専用キーです。短く押したときの動きも付けるなら、下から選んでください。" : "レイヤーのキーには、長押しを付けられません。";
   if (now.mods) return "修飾キー付きの割り当てには、長押しを付けられません。";
   return isClick(now.tap) ? "クリックに長押しを付けるには、テスト版9以降のファームが必要です。" : "長押しは、文字や記号、クリックのキーに付けられます。";
@@ -670,7 +670,7 @@ function tapChoices(code, now) {
         target() ? null : button("＋ 自分で作る", guard(async () => { const plain = now.kind === "key" && !now.hold ? code : C | 4; await assign(await osKey(now.kind === "os" ? osKeys[now.os] : [plain, plain])); slot = "win"; group = "keyboard"; mods = 0; render(); }), undefined, "pick small"))),
       el("p", {className: "note", textContent: "つながっている相手に合わせて、WindowsではCtrl、MacではCmdのように送り分けます。"}));
   }
-  else if (group === "wireless") out.push(list(WIRELESS.map(([c, name]) => pick(c, name))), el("p", {className: "note", style: "margin-top:8px", textContent: "短く押すと、その相手に切り替えます。3秒押し続けると、新しい相手とペアリングします。スライドスイッチがBTのときだけ効きます。"}));
+  else if (group === "wireless") out.push(list(WIRELESS.map(([c, name]) => pick(c, name))), el("p", {className: "note", style: "margin-top:8px", textContent: "短く押すと、その相手に切り替えます。3秒押し続けると、新しい相手とペアリングします。Bluetoothのキーはスライドスイッチが「BT」、2.4GHzのキーは「2.4G」のときだけ効きます。"}));
   else if (group === "macro") out.push(list(macros.map((steps, i) => { const b = pick(MACRO | i, macroName(i)); b.disabled = !steps.length && code !== (MACRO | i); return b; })), el("p", {className: "note", style: "margin-top:10px", textContent: "マクロの中身は「マクロ」タブで作ります。空のマクロは選べません。"}));
   else if (group === "off") out.push(list([pick(0, "なし（何もしない）"), layer && !target() ? pick(1, "下のレイヤーと同じ") : null].filter(Boolean)));
   else {
@@ -936,13 +936,18 @@ async function renderHost() {
   };
   pane.replaceChildren(...[el("p", {}, "今つながっている相手：", now), el("p", {className: "note", textContent: "USBをつなぐと相手のOSを見分けて、選んだレイヤーに切り替えます。そのあとキーで切り替えたレイヤーは、つなぎ直すまで変わりません。"}),
     heading("USB"), two(choose(1, ""), choose(2, ""), choose(3, ""), choose(0, "切替器やゲーム機などで、OSが分からないときの設定です。")), log,
-    config.length > F.bluetoothLayers ? heading("Bluetooth（つながったときのレイヤー）") : null,
-    config.length > F.bluetoothLayers ? two(...range(0, 2).map(i => wirelessLayer("相手 " + (i + 1), F.bluetoothLayers + i, true))) : null,
+    config.length > F.bluetoothLayers ? heading("無線（つながったときのレイヤー）") : null,
+    config.length > F.bluetoothLayers ? two(...range(0, 2).map(i => wirelessLayer("Bluetooth " + (i + 1), F.bluetoothLayers + i, true)), wirelessLayer("2.4GHzのレシーバー", F.radioLayer, false)) : null,
     combos ? heading("充電の表示") : null, combos ? two(chargeToggle()) : null].filter(Boolean));
   if (config.length > F.bluetoothLayers) request([0xd0]).then(r => { const mv = r[30] | r[31] << 8; if (r[1] >= 2 && mv) now.after(`　電池の電圧：${(mv / 1000).toFixed(2)} V`); }).catch(() => {});
   const link = el("p", {className: "note"}); now.parentNode.after(link);
   if (config.length > F.bluetoothLayers) request([0xe2]).then(r => {
-    if (r[0] !== 0xe2 || !r[2]) return;
+    if (r[0] !== 0xe2) return;
+    if (r[30] === 2) {
+      const state = ["未接続", "ペアリング中", "ペアリング済み", "接続を試行中", "接続中", "接続中", "切断"][r[21]] ?? r[21];
+      link.textContent = `2.4GHz：${state}、相手の登録${r[22] ? "あり" : "なし"}（記録 ${[...r.slice(21, 30)].join("-")}）`; return;
+    }
+    if (!r[2]) return;
     const at = i => r[i] | r[i + 1] << 8;
     link.textContent = `Bluetoothの通信間隔：${at(3) * 1.25} ms、休む回数：${at(5)}、ボールの送信待ち：${at(13)} ms（最長 ${at(15)} ms）、センサの読み取り間隔：最長 ${at(17)} ms、1回の移動量：最大 ${at(19)}`;
   }).catch(() => {});

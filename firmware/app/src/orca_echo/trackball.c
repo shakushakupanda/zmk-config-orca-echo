@@ -294,8 +294,10 @@ static bool host_listening(enum zmk_transport transport) {
     }
 }
 
-/* Wireless links carry a report every 7.5 ms at best. Motion adds up in between. */
-#define WIRELESS_INTERVAL_MS 8
+/* A Bluetooth link carries a report every 7.5 ms at best, the 2.4 GHz one far more often. Motion
+ * adds up in between. */
+#define BLUETOOTH_INTERVAL_MS 8
+#define RADIO_INTERVAL_MS 2
 
 /* The keyboard goes to sleep without this when only the ball is used. */
 #define STAY_AWAKE_MS 5000
@@ -413,7 +415,9 @@ static void send_work_handler(struct k_work *work) {
 
     stay_awake();
     if (transport != ZMK_TRANSPORT_USB) {
-        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(WIRELESS_INTERVAL_MS));
+        k_work_schedule(k_work_delayable_from_work(work), 
+                        K_MSEC(transport == ZMK_TRANSPORT_BLE ? BLUETOOTH_INTERVAL_MS
+                                                              : RADIO_INTERVAL_MS));
     } else if (atomic_get(&pending_x) || atomic_get(&pending_y) || atomic_get(&pending_wheel) ||
                atomic_get(&pending_pan)) {
         k_work_schedule(k_work_delayable_from_work(work), K_NO_WAIT);
