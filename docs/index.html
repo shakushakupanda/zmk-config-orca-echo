@@ -101,6 +101,13 @@ input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
 .sw::after{content:"";position:absolute;left:3px;top:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .12s}
 .sw:checked{background:var(--accent)}.sw:checked::after{left:20px}
 select,input[type=text]{background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.steps{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 12px;padding:10px;border:1px solid var(--line);border-radius:10px;min-height:50px;max-height:190px;overflow-y:auto}
+.steps button{padding:3px 9px;font-size:13px}
+.steps .hold{border-color:var(--accent)}
+.list{display:grid;gap:6px;align-content:start}
+.list button{text-align:left;padding:7px 12px;overflow-wrap:anywhere}
+.list button[aria-pressed=true]{background:var(--soft);border-color:var(--accent)}
+.list small{display:block;color:var(--sub)}
 .radios{display:grid;gap:6px;margin-top:8px}
 .radios.across{grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}
 .radios button{text-align:left;padding:8px 12px;display:grid;align-content:start}
@@ -170,12 +177,16 @@ dialog .row{justify-content:flex-end;margin:16px 0 0}
     <div class="card">
       <div class="tabs" role="tablist" id="tabs">
         <button role="tab" data-tab="key">キー</button>
+        <button role="tab" data-tab="combo">コンボ</button>
+        <button role="tab" data-tab="macro">マクロ</button>
         <button role="tab" data-tab="holding">長押しの判定</button>
         <button role="tab" data-tab="ball">トラックボール</button>
         <button role="tab" data-tab="pads">パッドとホイール</button>
-        <button role="tab" data-tab="host">接続先のOS</button>
+        <button role="tab" data-tab="host">接続先・充電</button>
       </div>
       <div class="pane" id="key"></div>
+      <div class="pane" id="combo" hidden></div>
+      <div class="pane" id="macro" hidden></div>
       <div class="pane" id="holding" hidden></div>
       <div class="pane" id="ball" hidden></div>
       <div class="pane" id="pads" hidden></div>
@@ -262,6 +273,7 @@ function parse(code) {
   if (code < 0x100) return {kind: code === 1 ? "through" : code === 0 ? "none" : "key", tap: code, mods: 0, hold: 0};
   if (code < 0x2000) return {kind: "key", tap: low, mods: high, hold: 0};
   if (code < 0x5000) return {kind: "key", tap: low, mods: 0, hold: code & 0xff00};
+  if (code >= MACRO && code < MACRO + 32) return {kind: "macro", macro: code - MACRO, hold: 0};
   const layerKind = LAYER_KINDS.find(([base]) => code >= base && code < base + 32);
   return layerKind ? {kind: "layer", layer: code & 31, layerKind, hold: 0} : {kind: "other", hold: 0};
 }
@@ -270,6 +282,7 @@ function tapName(p, code) {
   if (p.kind === "none") return "なし";
   if (p.kind === "through") return "下のレイヤーと同じ";
   if (p.kind === "layer") return layerName(p.layer);
+  if (p.kind === "macro") return macroName(p.macro);
   if (p.kind === "other") return "0x" + code.toString(16);
   if ((p.mods & 15) === 2 && pair(p.tap)?.[1]) return pair(p.tap)[1];
   return (p.mods ? modNames(p.mods) + "+" : "") + keyName(p.tap);
@@ -300,6 +313,9 @@ const SIZE = {2: 19, 3: 21, 4: 25};                  // settings bytes by versio
 const MONA2 = ["WIN", "MAC", "NUM_W", "NUM_M", "MOUSE_W", "MOUSE_M", "SCRL_W", "SCRL_M", "FN_W", "FN_M", "BLE_W", "BLE_M"];
 let layers = [], names = [], layer = 0, selected = null, slot = "tap", tab = "key", group = "keyboard", mods = 0;
 let clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
+/* Combos: {keys, code, layers, timeout, idle, slow}; macros: lists of [kind, value]. null: the firmware has none. */
+let combos = null, comboAt = null, macros = null, macroAt = 0, macroNames = [], stepKind = 0, stepsMax = 0;
+const MACRO = 0x7700, macroName = i => macroNames[i] || "マクロ" + (i + 1);
 const paired = () => layers.length === MONA2.length;   // even layers sit on WIN, odd ones on MAC
 const layerName = l => names[l] || (paired() ? MONA2[l] : l === 0 ? "ベース" : l <= 2 ? "Fn" + l : "レイヤー" + l);
 
@@ -318,6 +334,28 @@ async function close() {
   if (old) { old.removeEventListener("inputreport", onReport); if (old.opened) await old.close().catch(() => {}); }
   $("welcome").hidden = false; $("app").hidden = $("tools").hidden = true; setState("", "未接続");
 }
+async function loadCombos() {
+  const first = await request([0xdb, 0]); comboAt = null;
+  if (first[0] !== 0xdb) { combos = null; return; }
+  combos = [];
+  for (let i = 0; i < first[2]; i++) {
+    const r = i ? await request([0xdb, i]) : first;
+    combos.push({keys: [...r.slice(4, 8)].filter(k => k < KEYS), code: r[8] | r[9] << 8, layers: r[10] | r[11] << 8, timeout: r[12] * 5, idle: r[13] * 10, slow: !!(r[14] & 1)});
+  }
+}
+async function loadMacros() {
+  const limits = await request([0xdd, 0xff]);
+  if (limits[0] !== 0xdd) { macros = null; return; }
+  stepsMax = limits[3]; macros = []; macroNames = store.get("macros", []);
+  for (let i = 0; i < limits[2]; i++) {
+    const steps = []; let total = 1;
+    for (let at = 0; at < total; at += 9) {
+      const r = await request([0xdd, i, at]); total = r[3];
+      for (let k = 0; k < Math.min(9, total - at); k++) steps.push([r[4 + k * 3], r[5 + k * 3] | r[6 + k * 3] << 8]);
+    }
+    macros.push(steps);
+  }
+}
 async function load() {
   const count = (await request([0x11]))[1];
   if (count < 1 || count > 32) throw new Error("レイヤー数を読み取れませんでした。");
@@ -334,6 +372,7 @@ async function load() {
   clickHold = !!config && !!(r[31] & 1);
   flavors = Array(KEYS).fill(0);
   if (config) for (const from of [0, 28]) { const f = await request([0xd8, from]); for (let i = 0; i < 28; i++) flavors[from + i] = f[4 + i]; }
+  await loadCombos(); await loadMacros();
   render();
 }
 function setState(kind, text) { $("state").className = "state " + kind; $("state").lastElementChild.textContent = text; }
@@ -374,7 +413,11 @@ async function apply(changes, history = past) {
   } finally { if (back.length) history.push(back); render(); }
   return back.length;
 }
+/** What the choices below apply to: a combo or macro being edited, else the selected key. */
+const target = () => tab === "combo" && comboAt !== null ? {code: combos[comboAt].code, put: code => changeCombo({code})}
+  : tab === "macro" ? {code: null, put: code => addSteps([[stepKind, code]])} : null;
 async function assign(code) {
+  const other = target(); if (other) return other.put(code);
   if (await apply([[layer, selected, code]])) { future = []; render(); say(describe(code) + " に変更しました"); }
 }
 async function step(from, to, text) {
@@ -411,7 +454,8 @@ function renderBoard() {
     const shown = own.kind === "through" ? parse(layers[base][p]) : own, shownCode = own.kind === "through" ? layers[base][p] : code;
     const text = shown.kind === "none" ? "" : shown.kind === "through" ? "▽" : tapName(shown, shownCode);
     const below = shown.hold ? holdName(shown.hold) : shown.kind === "layer" ? shown.layerKind[2] : pad ? "タップ" : "";
-    const b = button("", () => { selected = p; tab = "key"; const now = parse(layers[layer][p]); mods = now.mods || 0; slot = "tap"; group = groupOf(now); render(); }, p === selected, "cap");
+    const inCombo = tab === "combo" && comboAt !== null;
+    const b = button("", () => { if (inCombo) return toggleComboKey(p); selected = p; tab = "key"; const now = parse(layers[layer][p]); mods = now.mods || 0; slot = "tap"; group = groupOf(now); render(); }, inCombo ? combos[comboAt].keys.includes(p) : tab !== "combo" && tab !== "macro" && p === selected, "cap");
     b.append(el("b", {textContent: CAP_TEXT[text] || text})); if (below) b.append(el("span", {className: "h", textContent: below}));
     b.dataset.p = p; b.classList.toggle("long", (CAP_TEXT[text] || text).length > 4); b.classList.toggle("through", own.kind === "through"); b.classList.toggle("none", own.kind === "none");
     b.classList.toggle("pad", pad); b.classList.toggle("down", pressed.has(p));
@@ -420,14 +464,14 @@ function renderBoard() {
     b.setAttribute("aria-label", (pad ? (p === PAD_L ? "左" : "右") + "パッドのタップ、" : "") + describe(code));
     nodes.push(put(b, where));
   }
-  const part = (cls, where, label, to) => { const b = button(cls === "ball" ? "ボール" : "", () => { tab = to; renderPane(); }, undefined, "part " + cls); b.title = label; b.setAttribute("aria-label", label); return put(b, where); };
+  const part = (cls, where, label, to) => { const b = button(cls === "ball" ? "ボール" : "", () => { tab = to; render(); }, undefined, "part " + cls); b.title = label; b.setAttribute("aria-label", label); return put(b, where); };
   nodes.push(part("ball", {x: 1040, y: 522}, "トラックボールの設定", "ball"), part("wheel", {x: 847, y: 512, turn: 15}, "ホイールの設定", "pads"));
   $("board").replaceChildren(...nodes);
   if (focus) $("board").querySelector(`[data-p="${focus}"]`)?.focus({preventScroll: true});
 }
 
 /* ---------- key pane ---------- */
-const isPad = () => selected === PAD_L || selected === PAD_R;
+const isPad = () => !target() && (selected === PAD_L || selected === PAD_R);
 /** The layer that turns the ball into a scroll wheel, on the same side (WIN or MAC) as the open layer; 0 if none. */
 function scrollLayer() {
   const set = config ? [config[F.scrollLayer], config[F.scrollLayer2]].filter(l => l && l < layers.length) : [];
@@ -437,7 +481,8 @@ function scrollLayer() {
 function holdNote(now) {
   if (now.kind === "through") return "このキーは「下のレイヤーと同じ」です。長押しを付けるには、先に短く押したときのキー（右クリックなど）を選んでください。";
   if (now.kind === "none") return "長押しを付けるには、先に短く押したときのキーを選んでください。";
-  if (now.kind !== "key") return now.layerKind[0] === 0x5220 && now.layer < 16 && clickHold ? "押している間だけの専用キーです。短く押したときの動きも付けるなら、下から選んでください。" : "レイヤーのキーには、長押しを付けられません。";
+  if (now.kind === "macro") return "マクロのキーには、長押しを付けられません。";
+  if (now.kind !== "key") return now.kind === "other" ? "この割り当てには、長押しを付けられません。" : now.layerKind[0] === 0x5220 && now.layer < 16 && clickHold ? "押している間だけの専用キーです。短く押したときの動きも付けるなら、下から選んでください。" : "レイヤーのキーには、長押しを付けられません。";
   if (now.mods) return "修飾キー付きの割り当てには、長押しを付けられません。";
   return isClick(now.tap) ? "クリックに長押しを付けるには、テスト版9以降のファームが必要です。" : "長押しは、文字や記号、クリックのキーに付けられます。";
 }
@@ -453,11 +498,12 @@ const KEYBOARD = {
        [[0xe1, 2.1], 29, 27, 6, 25, 5, 17, 16, 0x36, 0x37, 0x38, [0xe5, 3.3], null, 0x52, null],
        [[0xe0, 1.4], [0xe2, 1.4], [0xe3, 1.4], [0x2c, 5], [0xe7, 1.4], [0xe6, 1.4], [0xe4, 1.2], 0x91, 0x90, [null, .5], 0x50, 0x51, 0x4f]]};
 const FUNCTION_ROW = [0x29, ...range(0x3a, 0x45), [0x46, 1.4], [0x47, 1.4], [0x48, 1.4]];
-const GROUPS = [["keyboard", "キーボード"], ["symbol", "記号"], ["layer", "レイヤー"], ["mouse", "マウス"], ["media", "音量・メディア"], ["more", "テンキー・F13〜"], ["off", "なし・下と同じ"]];
+const GROUPS = [["keyboard", "キーボード"], ["symbol", "記号"], ["layer", "レイヤー"], ["mouse", "マウス"], ["macro", "マクロ"], ["media", "音量・メディア"], ["more", "テンキー・F13〜"], ["off", "なし・下と同じ"]];
 const LISTS = {mouse: [0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd9, 0xda, 0xdb, 0xdc], media: [0xa8, 0xaa, 0xa9, 0xac, 0xae, 0xab, 0xad, 0xbe, 0xbd, 0xb6, 0xb7, 0xb9, 0xc1, 0xc2, 0xa6], more: [...range(0x59, 0x61), 0x62, 0x63, 0x54, 0x55, 0x56, 0x57, 0x58, 0x53, 0x65, ...range(0x68, 0x73)]};
 function groupOf(p) {
   if (p.kind === "layer") return "layer";
   if (p.kind === "none") return "off";
+  if (p.kind === "macro") return "macro";
   if (p.kind === "key") for (const g of Object.keys(LISTS)) if (LISTS[g].includes(p.tap)) return g;
   return "keyboard";
 }
@@ -471,7 +517,7 @@ function renderPane() {
   for (const b of $("tabs").children) { const on = b.dataset.tab === tab; b.setAttribute("aria-selected", on); $(b.dataset.tab).hidden = !on; }
   if (tab === "key") return renderKey();
   if (!config) return $(tab).replaceChildren(el("p", {textContent: NEED}));
-  ({holding: renderHolding, ball: renderBall, pads: renderPads, host: renderHost})[tab]();
+  ({holding: renderHolding, ball: renderBall, pads: renderPads, host: renderHost, combo: renderCombo, macro: renderMacro})[tab]();
 }
 function renderKey() {
   if (selected === null) return $("key").replaceChildren(el("p", {className: "note", textContent: "上の図で、変えたいキーを選んでください。"}));
@@ -491,14 +537,15 @@ function keyButton(c, now, wide) {
   const shift = (mods & 15) === 2, both = pair(c), text = shift && both?.[1] ? both[1] : keyName(c);
   const hold = now.hold && isPlain(c) && !mods ? now.hold : 0;                         // keep an existing hold action
   const code = isPlain(c) ? hold | mods << 8 | c : c;
-  const b = button("", guard(() => assign(code)), code === layers[layer][selected]);
+  const b = button("", guard(() => assign(code)), code === (target() ?? {code: layers[layer][selected]}).code);
   if (!shift && both?.[1]) b.append(el("small", {textContent: both[1]}));
   b.append(text.replace("Back space", "Back").replace("Print Screen", "PrtSc").replace("Scroll Lock", "ScrLk").replace("Insert", "Ins").replace("Delete", "Del").replace("Page Up", "PgUp").replace("Page Down", "PgDn").replace("半角/全角", "半/全"));
   b.setAttribute("aria-label", text); if (wide) b.style.setProperty("--w", wide);
   return b;
 }
 function tapChoices(code, now) {
-  const out = [el("div", {className: "row"}, ...GROUPS.map(([id, name]) => button(name, () => { group = id; renderPane(); }, group === id, "chip")))];
+  const usable = ([id]) => tab === "macro" ? !["layer", "macro", "off"].includes(id) : id !== "macro" || macros;
+  const out = [el("div", {className: "row"}, ...GROUPS.filter(usable).map(([id, name]) => button(name, () => { group = id; renderPane(); }, group === id, "chip")))];
   const list = items => el("div", {className: "grid"}, ...items);
   const pick = (c, name) => button(name, guard(() => assign(c)), c === code, "pick");
   if (group === "keyboard" || group === "more") {
@@ -519,11 +566,12 @@ function tapChoices(code, now) {
     if (!config && (base === 0x5260 || base === 0x5280)) continue;
     out.push(el("div", {className: "row"}, el("span", {className: "lab", style: "width:130px", textContent: name}), ...layers.map((_, l) => l || base === 0x5200 ? pick(base | l, layerName(l)) : null)));
   }
-  else if (group === "off") out.push(list([pick(0, "なし（何もしない）"), layer ? pick(1, "下のレイヤーと同じ") : null].filter(Boolean)));
+  else if (group === "macro") out.push(list(macros.map((steps, i) => { const b = pick(MACRO | i, macroName(i)); b.disabled = !steps.length && code !== (MACRO | i); return b; })), el("p", {className: "note", style: "margin-top:10px", textContent: "マクロの中身は「マクロ」タブで作ります。空のマクロは選べません。"}));
+  else if (group === "off") out.push(list([pick(0, "なし（何もしない）"), layer && !target() ? pick(1, "下のレイヤーと同じ") : null].filter(Boolean)));
   else {
     out.push(list(LISTS[group].map(c => pick(now.hold && mayHold(c) ? now.hold | c : c, keyName(c)))));       // keep an existing hold action
     const scroll = scrollLayer();
-    if (group === "mouse" && scroll && !isPad()) out.push(
+    if (group === "mouse" && scroll && !isPad() && tab !== "macro") out.push(
       clickHold ? el("div", {className: "row", style: "margin-top:12px"}, el("span", {className: "lab", style: "width:auto", textContent: "長押しでボールがスクロール"}), ...[0xd1, 0xd2, 0xd3].map(c => pick(0x4000 | scroll << 8 | c, "短押しで" + keyName(c)))) : null,
       el("div", {className: "row"}, pick(0x5220 | scroll, "スクロール専用キー（短押しは何もしない）")));
   }
@@ -537,7 +585,7 @@ function holdChoices(now) {
     el("div", {className: "row"}, el("span", {className: "lab", textContent: "修飾キー"}), ...MODS.map(([bit, name]) => pick(0x2000 | bit << 8, name)), ...MODS.map(([bit, name]) => pick(0x3000 | bit << 8, "右" + name))),
     el("div", {className: "row"}, el("span", {className: "lab", textContent: "レイヤー"}), ...range(1, Math.min(layers.length, 16) - 1).map(l => pick(0x4000 | l << 8, layerName(l))))];
   if (isClick(now.tap)) out.push(el("p", {className: "note", textContent: "長押しを付けたクリックは、指を離したときに押されます。押し続けると長押し側になるので、ドラッグには長押しなしのクリックキーを使ってください。"}));
-  if (!now.hold) return out;
+  if (!now.hold || target()) return out;
   const common = FLAVORS[config[now.hold < 0x4000 ? F.modFlavor : F.layerFlavor]];
   const set = guard(async v => { const r = await request([0xd9, selected, v]); if (r[0] !== 0xd9 || r[3] !== 1) throw new Error("判定を変更できませんでした。"); flavors[selected] = v; renderPane(); say("このキーの判定を保存しました"); });
   out.push(el("h3", {style: "margin-top:16px", textContent: "このキーの長押し判定（flavor）"}),
@@ -548,6 +596,106 @@ function holdChoices(now) {
 function flavorPicker(value, set, first = []) {
   const items = [...first.map(([name, note]) => [null, name, note]), ...FLAVORS];
   return el("div", {className: "radios across"}, ...items.map(([id, name, note], i) => { const b = button("", () => set(i), i === value); b.append(el("strong", {textContent: name}), id ? el("code", {textContent: id}) : null || "", el("span", {className: "note", textContent: note})); return b; }));
+}
+
+/* ---------- combos ---------- */
+const NEED_13 = "この機能には、テスト版13以降のファームが必要です。";
+const comboKey = p => { const c = layers[0][p]; return tapName(parse(c), c) || "?"; };
+const comboText = c => c.keys.length ? c.keys.map(comboKey).join(" + ") : "キー未選択";
+let comboTimer = 0;
+function changeCombo(change) {
+  const c = Object.assign(combos[comboAt], change), at = comboAt; render();
+  clearTimeout(comboTimer);
+  if (c.keys.length < 2 || !c.code) return;                                          // not complete yet
+  comboTimer = setTimeout(guard(() => writeCombo(at)), 250);
+}
+async function writeCombo(at, quiet) {
+  const c = combos[at], keys = [...c.keys, 255, 255, 255, 255].slice(0, 4);
+  const r = await request([0xdc, at, 0, 0, ...keys, c.code & 255, c.code >> 8, c.layers & 255, c.layers >> 8, c.timeout / 5, c.idle / 10, c.slow ? 1 : 0]);
+  if (r[0] !== 0xdc) { const open = comboAt; await loadCombos(); comboAt = open; render(); throw new Error("このコンボは保存できませんでした。1つのキーに使えるコンボは12個までです。"); }
+  if (!quiet) say("コンボを保存しました");
+}
+const EMPTY_COMBO = () => ({keys: [], code: 0, layers: (1 << layers.length) - 1, timeout: 50, idle: 0, slow: false});
+function toggleComboKey(p) {
+  const keys = combos[comboAt].keys;
+  if (p === PAD_L || p === PAD_R) return say("パッドのタップは、コンボには使えません。", true);
+  if (!keys.includes(p) && keys.length === 4) return say("コンボに使えるキーは4つまでです。", true);
+  changeCombo({keys: keys.includes(p) ? keys.filter(k => k !== p) : [...keys, p].sort((a, b) => a - b)});
+}
+function openCombo(i) { comboAt = i; const now = parse(combos[i].code); mods = now.mods || 0; slot = "tap"; group = now.kind === "none" ? "keyboard" : groupOf(now); render(); }
+function comboSlider(name, note, key, min, max, step, text) {
+  const c = combos[comboAt], out = el("output"), i = el("input", {type: "range", min, max, step}); i.value = c[key];
+  const show = () => { out.textContent = text(+i.value); }; show();
+  i.oninput = show; i.onchange = () => changeCombo({[key]: +i.value});
+  return setting(name, note, i, out);
+}
+function renderCombo() {
+  const pane = $("combo"); if (!combos) return pane.replaceChildren(el("p", {textContent: NEED_13}));
+  const shown = combos.map((c, i) => [c, i]).filter(([c, i]) => c.keys.length || i === comboAt), free = combos.findIndex((c, i) => !c.keys.length && i !== comboAt);
+  const add = button("＋ コンボを追加", () => { combos[free] = EMPTY_COMBO(); openCombo(free); }); add.disabled = free < 0;
+  const list = el("div", {className: "list"}, ...shown.map(([c, i]) => { const b = button(comboText(c), () => openCombo(i), i === comboAt); b.append(el("small", {textContent: "→ " + (c.code ? describe(c.code) : "未設定")})); return b; }), add,
+    button("初期のコンボに戻す", guard(async () => { if (!await ask("コンボをすべて初期の2つに戻します。", "戻す")) return; await request([0xdc, 0xff]); await loadCombos(); render(); say("コンボを初期値に戻しました"); })));
+  if (comboAt === null) return pane.replaceChildren(el("div", {className: "edit"}, list, el("p", {className: "note", textContent: "いくつかのキーを同時に押したときの動きを決めます。左から選ぶか、追加してください。"})));
+  const c = combos[comboAt], now = parse(c.code), all = (1 << layers.length) - 1, canHold = now.kind === "key" && mayHold(now.tap) && !now.mods;
+  if (slot === "hold" && !canHold) slot = "tap";
+  const side = (id, label, text, on = true) => { const b = button("", () => { slot = id; renderPane(); }, slot === id, "chip"); b.append(label + "：", el("strong", {textContent: text})); b.disabled = !on; return b; };
+  pane.replaceChildren(el("div", {className: "edit"}, list, el("div", {},
+    el("div", {className: "row"}, el("span", {className: "lab", textContent: "同時に押すキー"}), el("strong", {textContent: comboText(c)}), el("span", {className: "note", textContent: c.keys.length < 2 ? "上の図で、2〜4個のキーを選んでください。" : "上の図のキーを押すと、足したり外したりできます。"})),
+    el("div", {className: "row"}, side("tap", "動き", c.code ? tapName(now, c.code) : "未設定"), side("hold", "押し続けると", holdName(now.hold), canHold)),
+    ...(slot === "hold" ? holdChoices(now) : tapChoices(c.code, now)),
+    heading("使うレイヤー"),
+    el("div", {className: "row"}, button("すべて", () => changeCombo({layers: all}), c.layers === all, "chip"), ...layers.map((_, l) => button(layerName(l), () => { const next = c.layers === all ? 1 << l : c.layers ^ 1 << l; changeCombo({layers: next || all}); }, c.layers !== all && c.layers >> l & 1, "chip"))),
+    two(comboSlider("同時とみなす時間", "この時間内にそろえば、コンボになります。", "timeout", 10, 300, 5, v => v + " ms"), comboSlider("速く打っている間は無効にする", "直前のキーからこの時間は、コンボになりません。", "idle", 0, 500, 10, v => v ? v + " ms" : "オフ")),
+    el("div", {className: "row", style: "margin:14px 0 0"}, el("label", {}, Object.assign(el("input", {type: "checkbox", checked: c.slow}), {onchange: e => changeCombo({slow: e.target.checked})}), " 最後のキーを離すまで押したままにする"),
+      button("このコンボを消す", guard(async () => { clearTimeout(comboTimer); const at = comboAt; comboAt = null; combos[at] = {...EMPTY_COMBO(), layers: 0}; await writeCombo(at, true); render(); say("コンボを消しました"); }))))));
+}
+
+/* ---------- macros ---------- */
+const STEP_KINDS = ["押して離す", "押したままにする", "離す"];
+const stepText = ([kind, value]) => kind === 3 ? "待つ " + (value / 100).toFixed(2) + "秒" : ["", "▼ ", "▲ "][kind] + tapName(parse(value), value);
+let macroTimer = 0;
+function changeMacro(steps) {
+  if (steps.length > stepsMax) return say(`1つのマクロに入るのは${stepsMax}手順までです。`, true);
+  const at = macroAt; macros[at] = steps; render(); clearTimeout(macroTimer);
+  macroTimer = setTimeout(guard(async () => { await writeMacro(at); say("マクロを保存しました"); }), 400);
+}
+async function writeMacro(at) {
+  const steps = macros[at];
+  for (let i = 0; i < steps.length; i += 9) {
+    const part = steps.slice(i, i + 9);
+    if ((await request([0xde, at, i, part.length, ...part.flatMap(([k, v]) => [k, v & 255, v >> 8])]))[0] !== 0xde) throw new Error("マクロを保存できませんでした。");
+  }
+  if ((await request([0xde, at, steps.length, 0]))[0] !== 0xde) { await loadMacros(); render(); throw new Error("マクロを保存できませんでした。"); }
+}
+const addSteps = steps => changeMacro([...macros[macroAt], ...steps]);
+/** Key steps for text, for the keyboard layout chosen at the top. */
+function textSteps(text) {
+  const find = {" ": 0x2c, "\n": 0x28, "\t": 0x2b};
+  range(0, 25).forEach(i => { find[String.fromCharCode(97 + i)] = 4 + i; find[String.fromCharCode(65 + i)] = 0x204 + i; });
+  for (const [c, t] of Object.entries(PAIRS[legend])) { find[t[0]] ??= +c; if (t[1]) find[t[1]] ??= 0x200 | +c; }
+  if (legend === "jis") find["\\"] = 0x89;
+  return [...text].map(ch => { if (!(ch in find)) throw new Error(`「${ch}」は入れられません。使えるのは半角の英数字と記号です。`); return [0, find[ch]]; });
+}
+function renderMacro() {
+  const pane = $("macro"); if (!macros) return pane.replaceChildren(el("p", {textContent: NEED_13}));
+  const steps = macros[macroAt];
+  const list = el("div", {className: "list"}, ...macros.map((m, i) => { const b = button(macroName(i), () => { macroAt = i; renderPane(); }, i === macroAt); b.append(el("small", {textContent: m.length ? m.slice(0, 6).map(stepText).join(" ") + (m.length > 6 ? " …" : "") : "空"})); return b; }));
+  list.style.maxHeight = "560px"; list.style.overflowY = "auto";
+  const text = el("input", {type: "text", placeholder: "例：hello@example.com", autocomplete: "off", spellcheck: false, ariaLabel: "マクロに足す文字"}), wait = el("input", {type: "number", min: 10, max: 10000, step: 10, value: 100, style: "width:90px;background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:6px 10px", ariaLabel: "待ち時間（ミリ秒）"});
+  text.style.flex = "1 1 200px";
+  const addText = guard(() => { if (text.value) addSteps(textSteps(text.value)); });
+  text.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addText(); } };
+  pane.replaceChildren(el("div", {className: "edit"}, list, el("div", {},
+    el("div", {className: "row"}, el("h3", {textContent: macroName(macroAt)}), button("名前を変える", guard(async () => { const name = await ask("マクロの名前（この画面だけの表示です）", "変更する", macroName(macroAt)); if (name === null) return; macroNames[macroAt] = name; store.set("macros", macroNames); render(); })),
+      el("span", {className: "note", textContent: `${steps.length} / ${stepsMax} 手順`}),
+      Object.assign(button("試す", guard(async () => { if (macroTimer) { clearTimeout(macroTimer); macroTimer = 0; await writeMacro(macroAt); } $("try").value = ""; $("try").focus(); await request([0xdf, macroAt]); })), {disabled: !steps.length})),
+    el("div", {className: "steps"}, ...(steps.length ? steps.map((s, i) => { const b = button(stepText(s), () => changeMacro(steps.filter((_, k) => k !== i)), undefined, s[0] === 1 || s[0] === 2 ? "hold" : ""); b.title = "押すと消えます"; b.setAttribute("aria-label", stepText(s) + "、押すと消えます"); return b; }) : [el("span", {className: "note", textContent: "まだ空です。下から文字やキーを足してください。"})])),
+    steps.length ? el("div", {className: "row"}, button("最後の手順を消す", () => changeMacro(steps.slice(0, -1))), button("全部消す", guard(async () => { if (await ask(`${macroName(macroAt)}を空にします。`, "空にする")) changeMacro([]); })), el("span", {className: "note", textContent: "手順を押すと、それだけを消せます。"})) : null,
+    heading("文字を足す"), el("div", {className: "row"}, text, button("足す", addText)),
+    el("p", {className: "note", textContent: `パソコン側が${legend === "jis" ? "JIS（日本語）" : "US（英語）"}配列で、日本語入力がオフのときに、この通り入ります。パスワードは入れないでください。`}),
+    heading("待ち時間を足す"), el("div", {className: "row"}, wait, "ミリ秒", button("足す", guard(() => { const v = Math.round(+wait.value / 10); if (!(v >= 1 && v <= 1000)) throw new Error("10〜10000ミリ秒で入れてください。"); addSteps([[3, v]]); }))),
+    heading("キーを足す"), el("div", {className: "row"}, ...STEP_KINDS.map((name, k) => button(name, () => { stepKind = k; renderPane(); }, stepKind === k, "chip"))),
+    ...tapChoices(null, {kind: "key", hold: 0, tap: 0}))));
 }
 
 /* ---------- settings panes ---------- */
@@ -613,6 +761,11 @@ function renderPads() {
   $("pads").replaceChildren(first, ...rest, ...side("右のパッド", "speedR", 1, 4), heading("左手のホイール"), two(wheel("一方へ回す", "wheelUp"), wheel("反対へ回す", "wheelDown")),
     el("div", {className: "row", style: "margin:12px 0 0"}, button("回す向きを入れ替える", () => { [config[F.wheelUp], config[F.wheelDown]] = [config[F.wheelDown], config[F.wheelUp]]; saveConfig(); renderPane(); })), resetSettings());
 }
+function chargeToggle() {
+  const i = el("input", {type: "checkbox", className: "sw", checked: !(config[F.flags] & 32)});
+  i.onchange = () => { config[F.flags] = i.checked ? config[F.flags] & ~32 : config[F.flags] | 32; saveConfig(); };
+  return setting("充電中に赤いLEDを点ける", "充電が終わると消えます。", i);
+}
 const KEEP_LAYER = 255, HOSTS = ["判別できない", "Windows", "Mac・iPhone・iPad", "Linux・Android"];
 async function renderHost() {
   const pane = $("host");
@@ -623,8 +776,9 @@ async function renderHost() {
     s.onchange = () => { config[at] = +s.value; saveConfig(); };
     return setting(HOSTS[host], note, s);
   };
-  pane.replaceChildren(el("p", {}, "今つながっている相手：", now), el("p", {className: "note", textContent: "USBをつなぐと相手のOSを見分けて、選んだレイヤーに切り替えます。そのあとキーで切り替えたレイヤーは、つなぎ直すまで変わりません。"}),
-    el("div", {style: "height:12px"}), two(choose(1, ""), choose(2, ""), choose(3, ""), choose(0, "切替器やゲーム機などで、OSが分からないときの設定です。")), log, resetSettings());
+  pane.replaceChildren(...[el("p", {}, "今つながっている相手：", now), el("p", {className: "note", textContent: "USBをつなぐと相手のOSを見分けて、選んだレイヤーに切り替えます。そのあとキーで切り替えたレイヤーは、つなぎ直すまで変わりません。"}),
+    el("div", {style: "height:12px"}), two(choose(1, ""), choose(2, ""), choose(3, ""), choose(0, "切替器やゲーム機などで、OSが分からないときの設定です。")), log,
+    combos ? heading("充電の表示") : null, combos ? two(chargeToggle()) : null, resetSettings()].filter(Boolean));
   try {
     const r = await request([0xda]); if (r[0] !== 0xda) throw 0;
     now.textContent = HOSTS[r[1]] ?? HOSTS[0];
@@ -633,7 +787,7 @@ async function renderHost() {
 }
 function resetSettings() {
   return el("div", {className: "row", style: "margin:20px 0 0;padding-top:14px;border-top:1px solid var(--line)"}, button("キーマップ以外の設定を初期値に戻す", guard(async () => {
-    if (!await ask("ボール、パッド、ホイール、長押しの判定、接続先のOSの設定を初期値に戻します。キーマップは変わりません。", "初期値に戻す")) return;
+    if (!await ask("ボール、パッド、ホイール、長押しの判定、接続先と充電の設定を初期値に戻します。キーマップは変わりません。", "初期値に戻す")) return;
     config = (await request([0xd6])).slice(2, 2 + config.length); render(); say("初期値に戻しました");
   })));
 }
@@ -789,7 +943,7 @@ function ask(text, yes, value) {
   return new Promise(r => d.addEventListener("close", () => { const ok = d.returnValue === "yes"; r(value === undefined ? ok : ok ? i.value.trim() : null); }, {once: true}));
 }
 $("askNo").onclick = () => $("ask").close("no");
-$("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; renderPane(); } };
+$("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; slot = "tap"; mods = 0; if (tab === "macro") group = "keyboard"; render(); } };
 $("connect").onclick = guard(async () => { const found = (await navigator.hid.requestDevice({filters: [{...ORCA, usagePage: 0xff60, usage: 0x61}]})).find(d => hasPage(d, 0xff60)); if (found) await open(found); });
 $("disconnect").onclick = guard(close);
 $("undo").onclick = guard(() => step(past, future, "元に戻しました"));
@@ -800,7 +954,7 @@ $("reset").onclick = guard(async () => {
   await request([0x06]); await load(); say("初期値に戻しました");
 });
 $("export").onclick = () => {
-  const data = {keyboard: "orca-echo", format: 2, names: layers.map((_, l) => layerName(l)), layers, pointer: config && [...config], flavors: config && flavors};
+  const data = {keyboard: "orca-echo", format: 2, names: layers.map((_, l) => layerName(l)), layers, pointer: config && [...config], flavors: config && flavors, combos, macros, macroNames};
   const a = el("a", {href: URL.createObjectURL(new Blob([JSON.stringify(data)], {type: "application/json"})), download: "orca_echo_keymap.json"}); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 $("import").onclick = () => { $("file").value = ""; $("file").click(); };
@@ -816,6 +970,14 @@ $("file").onchange = guard(async () => {
     const next = config.slice(); next.set(data.pointer); next[0] = config[0]; config = next; await sendConfig(next);
   }
   if (config && bytes(data.flavors, KEYS, 4)) for (let p = 0; p < KEYS; p++) if (data.flavors[p] !== flavors[p]) { await request([0xd9, p, data.flavors[p]]); flavors[p] = data.flavors[p]; }
+  if (combos && Array.isArray(data.combos) && data.combos.length === combos.length && data.combos.every(c => c && Array.isArray(c.keys) && c.keys.length <= 4 && c.keys.every(k => Number.isInteger(k) && k >= 0 && k < KEYS) && [c.code, c.layers, c.timeout, c.idle].every(Number.isInteger))) {
+    comboAt = null; for (let i = 0; i < combos.length; i++) { combos[i] = {...EMPTY_COMBO(), layers: 0}; await writeCombo(i, true); }
+    for (let i = 0; i < combos.length; i++) if (data.combos[i].keys.length) { combos[i] = data.combos[i]; await writeCombo(i, true); }
+  }
+  if (macros && Array.isArray(data.macros) && data.macros.length === macros.length && data.macros.every(m => Array.isArray(m) && m.length <= stepsMax && m.every(t => bytes(t, 2, 0xffff)))) {
+    for (let i = 0; i < macros.length; i++) { macros[i] = data.macros[i]; await writeMacro(i); }
+    if (Array.isArray(data.macroNames)) { macroNames = data.macroNames.slice(0, macros.length).map(n => n ? String(n).slice(0, 16) : null); store.set("macros", macroNames); }
+  }
   render(); say(`${count}か所のキーを変更しました`);
 });
 document.querySelectorAll("[data-legend]").forEach(b => b.onclick = () => { legend = b.dataset.legend; store.set("legend", legend); render(); });

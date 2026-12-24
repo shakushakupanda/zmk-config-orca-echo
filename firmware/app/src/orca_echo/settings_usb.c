@@ -62,6 +62,7 @@ static void answer_requests(struct k_work *work) {
 
     while (!k_msgq_get(&orca_requests, packet, K_NO_WAIT)) {
         if (!orca_keymap_command(packet, PACKET_SIZE) &&
+            !orca_combo_command(packet, PACKET_SIZE) && !orca_macro_command(packet, PACKET_SIZE) &&
             !orca_device_command(packet, PACKET_SIZE)) {
             packet[0] = REJECTED;
         }

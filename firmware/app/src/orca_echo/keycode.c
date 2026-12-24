@@ -9,6 +9,7 @@
 #include <zmk/keymap.h>
 
 #include "keycode.h"
+#include "orca_echo.h"
 
 #define PAGE_SYSTEM 0x01
 #define PAGE_KEYBOARD 0x07
@@ -68,7 +69,7 @@ static const struct {
 #define NEXT_KEY_MODS 0x52A0
 #define FIELD_5_BITS 0x1F
 
-#define HOLD_MODS 0x2000
+#define HOLD_MODS ORCA_CODE_SINGLE_END
 #define HOLD_LAYER 0x4000
 #define HOLD_LAYER_END 0x5000
 
@@ -202,6 +203,11 @@ static bool convert(uint16_t code, struct zmk_behavior_binding *b) {
         b->param1 = mods_to_usage(low);
         return b->param1 != 0;
     }
+    if (IN_RANGE(code, ORCA_CODE_MACRO, ORCA_CODE_MACRO + ORCA_MACROS - 1)) {
+        b->behavior_dev = "zm_ma";
+        b->param1 = code - ORCA_CODE_MACRO;
+        return true;
+    }
     return false;
 }
 
@@ -253,6 +259,9 @@ int orca_binding_to_code(const struct zmk_behavior_binding *b) {
         const int mods = usage_to_mods(b->param1);
 
         return mods >= 0 ? NEXT_KEY_MODS | mods : -1;
+    }
+    if (!strcmp(name, "zm_ma")) {
+        return b->param1 < ORCA_MACROS ? ORCA_CODE_MACRO + (int)b->param1 : -1;
     }
     return -1;
 }

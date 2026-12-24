@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <zmk/behavior.h>
 
 /* The system the keyboard is plugged into, as far as host_os.c can tell. */
 enum orca_host_os {
@@ -54,7 +55,8 @@ struct orca_config {
 #define ORCA_FLAG_TAP_R 0x04
 #define ORCA_FLAG_TAP_L 0x08
 #define ORCA_FLAG_REVERSE_BALL 0x10
-#define ORCA_FLAG_ALL 0x1F
+#define ORCA_FLAG_NO_CHARGE_LED 0x20
+#define ORCA_FLAG_ALL 0x3F
 
 extern struct orca_config orca_config;
 
@@ -76,6 +78,17 @@ void orca_keymap_load(void);
 /* Handle a 32-byte request in place; false if the command is not known or not valid. */
 bool orca_keymap_command(uint8_t *data, uint8_t length);
 bool orca_device_command(uint8_t *data, uint8_t length);
+
+bool orca_combo_command(uint8_t *data, uint8_t length);
+bool orca_macro_command(uint8_t *data, uint8_t length);
+
+#define ORCA_COMBOS 24
+#define ORCA_MACROS 16
+
+/* Combos: those of the keymap file at first, then those kept in flash. */
+void orca_combo_init(void);
+void orca_combo_load(void);
+void orca_macro_load(void);
 
 /* Queue pointer motion. */
 void orca_pointer_move(int32_t x, int32_t y);
@@ -99,3 +112,9 @@ void orca_link_sensor_diag(uint8_t *data);
 
 /* The same for the connected system: command DA. */
 void orca_host_os_diag(uint8_t *data);
+
+/* In src/combo.c: forget all combos, and add one to a slot below ORCA_COMBOS. */
+void orca_combo_clear(void);
+int orca_combo_add(uint8_t slot, const uint8_t *keys, uint8_t key_count,
+                   const struct zmk_behavior_binding *binding, uint32_t layers, int32_t timeout_ms,
+                   int32_t prior_idle_ms, bool slow_release);

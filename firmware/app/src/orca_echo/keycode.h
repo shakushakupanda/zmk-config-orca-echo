@@ -16,6 +16,7 @@
  *   5200-527F   go to, hold or toggle a layer (bits 0-4)
  *   5280-529F   layer for the next key only
  *   52A0-52BF   modifiers for the next key only
+ *   7700-770F   play a macro (macros.c)
  *   7F00-7F1F   a binding of the keymap file that has no number of its own
  *
  * Modifiers: bits 0-3 are Ctrl, Shift, Alt and GUI, bit 4 picks the right-hand ones.
@@ -34,6 +35,8 @@
 #define ORCA_CODE_WHEEL_DOWN 0x00DA
 #define ORCA_CODE_WHEEL_LEFT 0x00DB
 #define ORCA_CODE_WHEEL_RIGHT 0x00DC
+#define ORCA_CODE_SINGLE_END 0x2000 /* below: one key or mouse action, with modifiers */
+#define ORCA_CODE_MACRO 0x7700
 #define ORCA_CODE_FILE_ONLY 0x7F00
 #define ORCA_FILE_ONLY_MAX 32
 
@@ -42,3 +45,8 @@ bool orca_code_to_binding(uint16_t code, struct zmk_behavior_binding *binding);
 
 /* The number for a binding, or -1 if it has none. */
 int orca_binding_to_code(const struct zmk_behavior_binding *binding);
+
+/* In keymap_store.c: the same for any binding of the keymap file, by numbers from 7F00 up for
+ * those without one of their own, and back. */
+uint16_t orca_number_file_binding(const struct zmk_behavior_binding *binding);
+bool orca_resolve_code(uint16_t code, struct zmk_behavior_binding *binding);

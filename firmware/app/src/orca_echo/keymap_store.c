@@ -44,7 +44,7 @@ static uint8_t file_only_count;
 static uint32_t unsaved_layers;
 BUILD_ASSERT(LAYERS <= 32);
 
-static int number_file_binding(const struct zmk_behavior_binding *binding) {
+uint16_t orca_number_file_binding(const struct zmk_behavior_binding *binding) {
     const int code = orca_binding_to_code(binding);
 
     if (code >= 0) {
@@ -61,13 +61,25 @@ static int number_file_binding(const struct zmk_behavior_binding *binding) {
 static int read_keymap_file(void) {
     for (int layer = 0; layer < LAYERS; layer++) {
         for (int key = 0; key < ORCA_KEYS; key++) {
-            from_file[layer][key] = number_file_binding(get_zmk_keymap(layer, key));
+            from_file[layer][key] = orca_number_file_binding(get_zmk_keymap(layer, key));
         }
     }
     memcpy(in_use, from_file, sizeof(in_use));
+    orca_combo_init();
     return 0;
 }
 SYS_INIT(read_keymap_file, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+
+bool orca_resolve_code(uint16_t code, struct zmk_behavior_binding *binding) {
+    if (!IN_RANGE(code, ORCA_CODE_FILE_ONLY, ORCA_CODE_FILE_ONLY + ORCA_FILE_ONLY_MAX - 1)) {
+        return orca_code_to_binding(code, binding);
+    }
+    if (code - ORCA_CODE_FILE_ONLY >= file_only_count) {
+        return false;
+    }
+    *binding = file_only[code - ORCA_CODE_FILE_ONLY];
+    return true;
+}
 
 static bool assign(uint8_t layer, uint8_t key, uint16_t code) {
     struct zmk_behavior_binding binding;
@@ -75,12 +87,7 @@ static bool assign(uint8_t layer, uint8_t key, uint16_t code) {
     if (code == in_use[layer][key]) {
         return true;
     }
-    if (IN_RANGE(code, ORCA_CODE_FILE_ONLY, ORCA_CODE_FILE_ONLY + ORCA_FILE_ONLY_MAX - 1)) {
-        if (code - ORCA_CODE_FILE_ONLY >= file_only_count) {
-            return false;
-        }
-        binding = file_only[code - ORCA_CODE_FILE_ONLY];
-    } else if (!orca_code_to_binding(code, &binding)) {
+    if (!orca_resolve_code(code, &binding)) {
         return false;
     }
     *get_zmk_keymap(layer, key) = binding;

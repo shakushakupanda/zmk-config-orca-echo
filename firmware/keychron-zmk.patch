@@ -2,7 +2,7 @@ Changes to https://github.com/Keychron/zmk, commit 7f8d16732a3782e237915bff30a1f
 MIT License, Copyright (c) 2020 The ZMK Contributors.
 
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index 884b3d3..05487f4 100644
+index 884b3d3..315772c 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -180,7 +180,10 @@ add_subdirectory_ifdef(CONFIG_SETTINGS src/settings/)
@@ -28,7 +28,7 @@ index 884b3d3..05487f4 100644
  # rgb_matrix_drivers.c
  zephyr_code_relocate(FILES src/rgb/rgb_matrix_drivers.c LOCATION ITCM)
  # battery.c
-@@ -239,6 +244,28 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
+@@ -239,6 +244,31 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
  target_sources_ifdef(CONFIG_ZMK_SSD1306 app PRIVATE src/disp.c)
  target_sources(app PRIVATE src/gatt_disc.c)
  
@@ -38,19 +38,22 @@ index 884b3d3..05487f4 100644
 +  target_sources(app PRIVATE src/orca_echo/touchpad.c)
 +  target_sources(app PRIVATE src/orca_echo/link.c)
 +  target_sources(app PRIVATE src/orca_echo/config.c)
++  target_sources(app PRIVATE src/orca_echo/charge_led.c)
++  target_sources(app PRIVATE src/orca_echo/combo_store.c)
 +  target_sources(app PRIVATE src/orca_echo/host_os.c)
 +  target_sources(app PRIVATE src/orca_echo/keycode.c)
 +  target_sources(app PRIVATE src/orca_echo/keymap_store.c)
++  target_sources(app PRIVATE src/orca_echo/macros.c)
 +  target_sources(app PRIVATE src/orca_echo/mouse_keys.c)
 +  target_sources(app PRIVATE src/orca_echo/settings_usb.c)
 +  # host_os.c looks at what the computer asks for while it sets up USB.
 +  zephyr_ld_options(-Wl,--wrap=usb_dc_ep_read)
-+  # Four hex digits that change with the default keymap; used by src/orca_echo/keymap_store.c.
++  # Four hex digits that change with the default keymap; used by keymap_store.c and combo_store.c.
 +  set(ORCA_KEYMAP ${CMAKE_CURRENT_SOURCE_DIR}/boards/shields/orca_echo_right/orca_echo_right.keymap)
 +  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ORCA_KEYMAP})
 +  file(SHA256 ${ORCA_KEYMAP} ORCA_KEYMAP_HASH)
 +  string(SUBSTRING ${ORCA_KEYMAP_HASH} 0 4 ORCA_KEYMAP_HASH)
-+  set_source_files_properties(src/orca_echo/keymap_store.c PROPERTIES
++  set_source_files_properties(src/orca_echo/keymap_store.c src/orca_echo/combo_store.c PROPERTIES
 +    COMPILE_DEFINITIONS ORCA_ECHO_KEYMAP_REV=0x${ORCA_KEYMAP_HASH})
 +endif()
 +
@@ -216,6 +219,120 @@ index eaa298f..0fee85d 100644
      undecided_hold_tap = hold_tap;
  
      if (is_quick_tap(hold_tap)) {
+diff --git a/app/src/combo.c b/app/src/combo.c
+index 61671d3..7c69bbb 100644
+--- a/app/src/combo.c
++++ b/app/src/combo.c
+@@ -38,8 +38,12 @@ struct combo_cfg {
+     // the virtual key position is a key position outside the range used by the keyboard.
+     // it is necessary so hold-taps can uniquely identify a behavior.
+     int32_t virtual_key_position;
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    uint32_t layers; /* one bit each */
++#else
+     int32_t layers_len;
+     int8_t layers[];
++#endif
+ };
+ 
+ struct active_combo {
+@@ -126,6 +130,9 @@ static int initialize_combo(struct combo_cfg *new_combo) {
+ }
+ 
+ static bool combo_active_on_layer(struct combo_cfg *combo, uint8_t layer) {
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    return combo->layers & BIT(layer);
++#else
+     if (combo->layers[0] == -1) {
+         // -1 in the first layer position is global layer scope
+         return true;
+@@ -136,6 +143,7 @@ static bool combo_active_on_layer(struct combo_cfg *combo, uint8_t layer) {
+         }
+     }
+     return false;
++#endif
+ }
+ 
+ static bool is_quick_tap(struct combo_cfg *combo, int64_t timestamp) {
+@@ -260,7 +268,7 @@ static int clear_candidates() {
+ }
+ 
+ static int capture_pressed_key(const struct zmk_position_state_changed *ev) {
+-    if (pressed_keys_count == CONFIG_ZMK_COMBO_MAX_COMBOS_PER_KEY) {
++    if (pressed_keys_count == CONFIG_ZMK_COMBO_MAX_KEYS_PER_COMBO) {
+         return ZMK_EV_EVENT_BUBBLE;
+     }
+ 
+@@ -514,6 +522,60 @@ ZMK_LISTENER(combo, behavior_combo_listener);
+ ZMK_SUBSCRIPTION(combo, zmk_position_state_changed);
+ ZMK_SUBSCRIPTION(combo, zmk_keycode_state_changed);
+ 
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++
++/* The combos of the keymap file and of the settings page come from src/orca_echo/combo_store.c. */
++#include "orca_echo/orca_echo.h"
++
++static struct combo_cfg combo_slots[ORCA_COMBOS];
++
++void orca_combo_clear(void) {
++    /* Let go of what is being pressed, as the combos behind it are about to change. */
++    fully_pressed_combo = NULL;
++    cleanup();
++    for (int i = 0; i < active_combo_count; i++) {
++        struct active_combo *active = &active_combos[i];
++
++        if (active->combo->slow_release ||
++            active->key_positions_pressed_count == active->combo->key_position_len) {
++            release_combo_behavior(active->combo, k_uptime_get());
++        }
++    }
++    memset(active_combos, 0, sizeof(active_combos));
++    active_combo_count = 0;
++    memset(combo_lookup, 0, sizeof(combo_lookup));
++}
++
++int orca_combo_add(uint8_t slot, const uint8_t *keys, uint8_t key_count,
++                   const struct zmk_behavior_binding *binding, uint32_t layers, int32_t timeout_ms,
++                   int32_t prior_idle_ms, bool slow_release) {
++    if (slot >= ORCA_COMBOS || key_count > CONFIG_ZMK_COMBO_MAX_KEYS_PER_COMBO) {
++        return -EINVAL;
++    }
++    struct combo_cfg *combo = &combo_slots[slot];
++
++    *combo = (struct combo_cfg){
++        .key_position_len = key_count,
++        .behavior = *binding,
++        .timeout_ms = timeout_ms,
++        .require_prior_idle_ms = prior_idle_ms,
++        .slow_release = slow_release,
++        .virtual_key_position = ZMK_VIRTUAL_KEY_POSITION_COMBO(slot),
++        .layers = layers,
++    };
++    for (int i = 0; i < key_count; i++) {
++        combo->key_positions[i] = keys[i];
++    }
++    return initialize_combo(combo);
++}
++
++static int combo_init(void) {
++    k_work_init_delayable(&timeout_task, combo_timeout_handler);
++    return 0;
++}
++
++#else
++
+ #define COMBO_INST(n)                                                                              \
+     static struct combo_cfg combo_config_##n = {                                                   \
+         .timeout_ms = DT_PROP(n, timeout_ms),                                                      \
+@@ -537,6 +599,8 @@ static int combo_init(void) {
+     return 0;
+ }
+ 
++#endif
++
+ SYS_INIT(combo_init, APPLICATION, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
+ 
+ #endif
 diff --git a/app/src/led/CMakeLists.txt b/app/src/led/CMakeLists.txt
 index c393258..d29599c 100644
 --- a/app/src/led/CMakeLists.txt

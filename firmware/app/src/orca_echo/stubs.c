@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: 0BSD
  *
- * The Orca echo test build drives no LEDs and has no encoder on the right half.
+ * The Orca echo build does not use the shared LED code and has no encoder on the right half.
  * These satisfy callers in the shared Keychron code.
  */
 #include <stddef.h>
@@ -37,7 +37,6 @@ void aon_clear_state(uint8_t state) {}
  */
 uint8_t macro_exec_start;
 uint8_t macro_exec_end;
-void dynamic_keymap_macro_send(uint8_t id) {}
 
 /* Settings over the 2.4 GHz link, which this USB-only build does not use. */
 void launcher_set_path(int path) {}

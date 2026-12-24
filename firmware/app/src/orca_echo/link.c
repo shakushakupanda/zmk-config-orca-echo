@@ -56,6 +56,7 @@
 #define SENSOR_ENTRY_SIZE 10
 #define SENSOR_LEFT_PAD 1    /* any other index is the thumb wheel */
 #define WHEEL_NOTCH_DEGREES 18
+#define MAX_NOTCHES 100 /* a larger value2 is part of a degree */
 #define SENSOR_KINDS 4
 /* On USB, stock tells the left half to stay awake for two hours. */
 #define LEFT_IDLE_S 7200
@@ -233,7 +234,7 @@ static void handle_sensor(const uint8_t *payload, uint8_t length) {
     }
     /* As in stock: whole notches come in value2 alone, otherwise the values are degrees
      * and millionths of a degree. */
-    if (value1 == 0) {
+    if (value1 == 0 && IN_RANGE(value2, -MAX_NOTCHES, MAX_NOTCHES)) {
         orca_wheel_turn(CLAMP(value2, -8, 8));
         return;
     }

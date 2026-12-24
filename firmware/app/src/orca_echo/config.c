@@ -12,7 +12,8 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
-#include <zmk/behavior_queue.h>
+#include <drivers/behavior.h>
+#include <zmk/behavior.h>
 #include <zmk/event_manager.h>
 #include <zmk/events/position_state_changed.h>
 #include <zmk/keymap.h>
@@ -173,6 +174,8 @@ static void load_handler(struct k_work *work) {
     if (!settings_subsys_init()) {
         settings_load_subtree("orca");
         orca_keymap_load();
+        orca_macro_load();
+        orca_combo_load();
     }
     loaded = true;
 }
@@ -197,8 +200,38 @@ SYS_INIT(config_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 /* ---- Left thumb wheel ---- */
 
 #define WHEEL_POSITION 63 /* a status input that no real key uses */
-#define WHEEL_TAP_MS 5
+#define WHEEL_KEY_MS 8    /* down this long, and up as long before the next */
 #define WHEEL_MAX_TAPS 8
+
+static atomic_t wheel_taps; /* still to send, negative for the other direction */
+
+static void wheel_tap(struct k_work *work) {
+    static struct zmk_behavior_binding binding;
+    static bool down;
+    struct zmk_behavior_binding_event event = {
+        .position = WHEEL_POSITION,
+        .timestamp = k_uptime_get(),
+    };
+
+    if (down) {
+        down = false;
+        behavior_keymap_binding_released(&binding, event);
+    } else {
+        const int32_t taps = atomic_get(&wheel_taps);
+
+        if (!taps) {
+            return;
+        }
+        atomic_add(&wheel_taps, taps > 0 ? -1 : 1);
+        if (orca_code_to_binding(taps > 0 ? orca_config.wheel_up : orca_config.wheel_down,
+                                 &binding)) {
+            down = true;
+            behavior_keymap_binding_pressed(&binding, event);
+        }
+    }
+    k_work_schedule(k_work_delayable_from_work(work), K_MSEC(WHEEL_KEY_MS));
+}
+static K_WORK_DELAYABLE_DEFINE(wheel_work, wheel_tap);
 
 void orca_wheel_turn(int32_t notches) {
     const uint8_t keycode = notches > 0 ? orca_config.wheel_up : orca_config.wheel_down;
@@ -216,15 +249,13 @@ void orca_wheel_turn(int32_t notches) {
         orca_pointer_add_pan(keycode == ORCA_CODE_WHEEL_RIGHT ? count : -count);
         return;
     }
-    struct zmk_behavior_binding binding = {0};
+    const int32_t waiting = atomic_get(&wheel_taps);
 
-    if (!orca_code_to_binding(keycode, &binding)) {
-        return;
-    }
-    for (int32_t i = 0; i < count; i++) {
-        zmk_behavior_queue_add(WHEEL_POSITION, binding, true, WHEEL_TAP_MS);
-        zmk_behavior_queue_add(WHEEL_POSITION, binding, false, WHEEL_TAP_MS);
-    }
+    /* Turning back drops what is left of the other direction. */
+    atomic_set(&wheel_taps,
+               CLAMP((waiting > 0) == (notches > 0) ? waiting + notches : notches, -WHEEL_MAX_TAPS,
+                     WHEEL_MAX_TAPS));
+    k_work_schedule(&wheel_work, K_NO_WAIT);
 }
 
 /* ---- Pressed keys, shown live by the settings page ---- */
