@@ -16,8 +16,6 @@
 #include "orca_echo.h"
 #include "scroll_math.h"
 
-#define TICK_MS 8
-
 static atomic_t moved_x;
 static atomic_t moved_y;
 static atomic_t stop_now;
@@ -41,11 +39,17 @@ static void tick(struct k_work *work) {
     const int32_t x = atomic_set(&moved_x, 0);
     const int32_t y = atomic_set(&moved_y, 0);
     const int32_t notches =
-        scroll_tick(&state, x, y, orca_config.scroll_step, orca_motion.scroll_glide);
+        scroll_tick(&state, x, y,
+                    &(struct scroll_tuning){
+                        .step = orca_config.scroll_step,
+                        .glide_ms = orca_motion.glide_time_10 * 10,
+                        .start = orca_motion.glide_start,
+                        .end = orca_motion.glide_end,
+                    });
 
     send_notches(notches, state.sideways);
     if (scroll_busy(&state)) {
-        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(TICK_MS));
+        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(SCROLL_TICK_MS));
     }
 }
 static K_WORK_DELAYABLE_DEFINE(tick_work, tick);

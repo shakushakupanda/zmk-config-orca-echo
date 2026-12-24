@@ -68,14 +68,18 @@ struct orca_config {
 extern struct orca_config orca_config;
 
 /* More settings, as there is no room left in the reply that carries the ones above. */
-#define ORCA_MOTION_VERSION 1
+#define ORCA_MOTION_VERSION 2
+#define ORCA_MOTION_V1_SIZE 6
 struct orca_motion {
     uint8_t version;
     uint8_t precise_speed;   /* 5..100 % of the usual speed */
     uint8_t precise_layer;   /* 0 = none */
     uint8_t precise_layer_2;
     uint8_t scroll_smooth;   /* 0 or 1 */
-    uint8_t scroll_glide;    /* 0 none .. 3 long */
+    /* Version 1 had a choice of three lengths in place of these. */
+    uint8_t glide_time_10;   /* x 10 ms until 37 % of the speed is left; 0 = no glide */
+    uint8_t glide_start;     /* notches a second from which a roll glides on */
+    uint8_t glide_end;       /* notches a second at which it stops */
 } __packed;
 
 extern struct orca_motion orca_motion;

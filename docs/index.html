@@ -110,7 +110,7 @@ input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
 .sw:checked{background:var(--accent)}.sw:checked::after{left:20px}
 select,input[type=text]{background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .ballpane{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:16px}
-.ballpane .set{padding:6px 11px;gap:1px 10px}.ballpane .set .note{line-height:1.35}.ballpane .set h3{font-size:13.5px}.ballpane select{max-width:112px;padding:3px 6px}
+.ballpane .set{padding:6px 11px;gap:1px 10px}.ballpane .set .note{line-height:1.3;font-size:12px}.ballpane .set input[type=range]{margin-top:2px}.ballpane .heading{margin:7px 0 5px!important}.ballpane .set h3{font-size:13.5px}.ballpane select{max-width:112px;padding:3px 6px}
 .ballpane .two{grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:7px}
 .ballpane h3:first-child{margin-top:0!important}
 .trace{display:block;width:100%;aspect-ratio:400/270;background:var(--bg);border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
@@ -469,11 +469,11 @@ async function load() {
   await loadMotion(); await loadOsKeys(); await loadCombos(); await loadMacros();
   render();
 }
-const M = {speed: 1, layer: 2, layer2: 3, smooth: 4, glide: 5}, MOTION_SIZE = 6;          // struct orca_motion; null: the firmware has none
-async function loadMotion() { const r = await request([0xe4]); motion = r[0] === 0xe4 && r[2] === 1 ? r.slice(2, 2 + MOTION_SIZE) : null; }
+const M = {speed: 1, layer: 2, layer2: 3, smooth: 4, glide: 5, start: 6, end: 7}, MOTION_SIZES = {1: 6, 2: 8};          // struct orca_motion; null: the firmware has none
+async function loadMotion() { const r = await request([0xe4]); const size = MOTION_SIZES[r[2]]; motion = r[0] === 0xe4 && size ? r.slice(2, 2 + size) : null; }
 let motionTimer = 0;
 async function sendMotion(values) {
-  const r = await request([0xe5, 0, ...values]); motion = r.slice(2, 2 + MOTION_SIZE);
+  const r = await request([0xe5, 0, ...values]); motion = r.slice(2, 2 + motion.length);
   if (r[1] !== 1) { render(); throw new Error("この設定は受け付けられませんでした。元の値に戻しました。"); }
 }
 function saveMotion() { clearTimeout(motionTimer); motionTimer = setTimeout(guard(async () => { await sendMotion(motion); say("設定を保存しました"); }), 150); }
@@ -491,12 +491,23 @@ function motionSpeed() {
 function motionSmooth() {
   const i = el("input", {type: "checkbox", className: "sw", checked: !!motion[M.smooth]});
   i.onchange = () => { motion[M.smooth] = +i.checked; saveMotion(); };
-  return setting("なめらかにする", "動きを細かくならして送ります。", i);
+  return setting("なめらかにする", "動きをならして送ります。オフなら余韻も付きません。", i);
 }
 function motionGlide() {
-  const s = el("select", {}, ...["なし", "短い", "普通", "長い"].map((n, i) => new Option(n, i))); s.value = motion[M.glide];
-  s.onchange = () => { motion[M.glide] = +s.value; saveMotion(); };
-  return setting("余韻（慣性）", "「なめらか」のとき、速く転がすと少し流れ続けます。キーか逆回しで止まります。", s);
+  if (motion.length === 6) {
+    const s = el("select", {}, ...["なし", "短い", "普通", "長い"].map((n, i) => new Option(n, i))); s.value = motion[M.glide];
+    s.onchange = () => { motion[M.glide] = +s.value; saveMotion(); };
+    return [setting("余韻（慣性）", "細かく決めるには、テスト版20以降のファームが必要です。", s)];
+  }
+  const part = (name, note, at, min, max, step, text) => {
+    const out = el("output"), i = el("input", {type: "range", min, max, step}); i.value = motion[at];
+    const show = () => { out.textContent = text(+i.value); i.setAttribute("aria-valuetext", out.textContent); }; show();
+    i.oninput = () => { if (at === M.glide && +i.value && +i.value < 5) i.value = 5; show(); motion[at] = +i.value; saveMotion(); };
+    return setting(name, note, i, out);
+  };
+  return [part("余韻の長さ", "長いほど、ゆっくり止まります。", M.glide, 0, 200, 1, v => v ? (v / 100).toFixed(2) + " 秒" : "なし"),
+    part("余韻が付く速さ", "小さいほど、軽く転がしても付きます。", M.start, 1, 60, 1, v => v + " 段/秒"),
+    part("止まる速さ", "小さいほど、最後まで流れます。", M.end, 1, 20, 1, v => v + " 段/秒")];
 }
 function setState(kind, text) { $("state").className = "state " + kind; $("state").lastElementChild.textContent = text; }
 async function refreshState() {
@@ -865,7 +876,7 @@ function layerSelect(name, note, key, ...others) {
   return setting(name, note, s);
 }
 const two = (...kids) => el("div", {className: "two"}, ...kids);                 // el() skips missing items
-const heading = text => el("h3", {textContent: text, style: "margin:12px 0 7px"});
+const heading = text => el("h3", {className: "heading", textContent: text, style: "margin:12px 0 7px"});
 function renderHolding() {
   const flavor = (name, note, key) => el("div", {className: "set"}, el("h3", {textContent: name}), el("p", {className: "note", textContent: note}), flavorPicker(config[F[key]], v => { config[F[key]] = v; saveConfig(); renderPane(); }));
   const ms = v => v * 10 + " ms", off = v => v ? ms(v) : "オフ", count = flavors.filter(Boolean).length;
@@ -937,10 +948,10 @@ function renderBall() {
   $("ball").replaceChildren(el("div", {className: "ballpane"}, tracePanel(), el("div", {}, heading("カーソル"),
     two(slider("カーソルの速さ", "大きいほど速く動きます。", "cpi", 2, 32, v => v * 100 + " DPI"), ...(motion ? [motionSpeed(), motionLayer("精密モードのレイヤー", "この間、カーソルがゆっくりになります。", M.layer), motionLayer("精密モードのレイヤー（2つ目）", "キーに割り当てることもできます（マウスの中）。", M.layer2)] : [])),
     heading("ボールでスクロール"),
-    two(layerSelect("スクロールにするレイヤー", "このレイヤーの間だけ、ボールがスクロールになります。", "scrollLayer", "mouseLayer"), config.length > 19 ? layerSelect("スクロールにするレイヤー（2つ目）", "WIN用とMAC用のように、2枚で使うときに選びます。", "scrollLayer2", "mouseLayer") : null,
-      slider("1段に必要な移動量", "小さいほど速くスクロールします。", "scrollStep", 4, 200, String), toggle("スクロールを逆向きにする", "", 16), ...(motion ? [motionSmooth(), motionGlide()] : [])),
+    two(layerSelect("スクロールにするレイヤー", "この間、ボールがスクロールになります。", "scrollLayer", "mouseLayer"), config.length > 19 ? layerSelect("スクロールにするレイヤー（2つ目）", "WIN用とMAC用など、2枚で使うとき。", "scrollLayer2", "mouseLayer") : null,
+      slider("1段に必要な移動量", "小さいほど速くスクロールします。", "scrollStep", 4, 200, String), toggle("スクロールを逆向きにする", "", 16), ...(motion ? [motionSmooth(), ...motionGlide()] : [])),
     heading("自動マウスレイヤー"),
-    two(layerSelect("自動で入るレイヤー", "ボールを動かすと入り、止めると戻ります。クリックを置いたレイヤーを選びます。", "mouseLayer", "scrollLayer", "scrollLayer2"),
+    two(layerSelect("自動で入るレイヤー", "動かすと入り、止めると戻ります。", "mouseLayer", "scrollLayer", "scrollLayer2"),
       slider("戻るまでの時間", "ボールを止めてから、元のレイヤーに戻るまでの時間です。", "timeout", 2, 100, v => (v * .05).toFixed(2) + " 秒"),
       slider("入るまでの移動量", "少し触れただけで入ってしまうときは、大きくします。", "threshold", 1, 200, String)))));
   drawTrace(); if (config.length > F.bluetoothLayers) watchBall();
@@ -1163,7 +1174,7 @@ $("reset").onclick = guard(async () => {
 $("resetSettings").onclick = guard(async () => {
   if (!config) throw new Error(NEED);
   if (!await ask("ボール、パッド、ホイール、長押しの判定、接続先と充電の設定を初期値に戻します。キーマップは変わりません。", "初期値に戻す")) return;
-  if (motion) motion = (await request([0xe6])).slice(2, 2 + MOTION_SIZE);
+  if (motion) motion = (await request([0xe6])).slice(2, 2 + motion.length);
   config = (await request([0xd6])).slice(2, 2 + config.length); render(); say("初期値に戻しました");
 });
 $("export").onclick = () => {
@@ -1183,7 +1194,8 @@ $("file").onchange = guard(async () => {
     const next = config.slice(); next.set(data.pointer); next[0] = config[0]; config = next; await sendConfig(next);
   }
   if (config && bytes(data.flavors, KEYS, 4)) for (let p = 0; p < KEYS; p++) if (data.flavors[p] !== flavors[p]) { await request([0xd9, p, data.flavors[p]]); flavors[p] = data.flavors[p]; }
-  if (motion && bytes(data.motion, MOTION_SIZE, 255)) await sendMotion([motion[0], ...data.motion.slice(1)]);
+  if (motion && bytes(data.motion, motion.length, 255)) await sendMotion([motion[0], ...data.motion.slice(1)]);
+  else if (motion && bytes(data.motion, 6, 255)) await sendMotion([motion[0], ...data.motion.slice(1, 5), ...motion.slice(5)]);
   if (osKeys && Array.isArray(data.osKeys) && data.osKeys.length === osKeys.length && data.osKeys.every(t => bytes(t, 2, 0x1fff))) for (let i = 0; i < osKeys.length; i++) if (osKeys[i].join() !== data.osKeys[i].join()) await writeOsKey(i, data.osKeys[i]);
   if (combos && Array.isArray(data.combos) && data.combos.length === combos.length && data.combos.every(c => c && Array.isArray(c.keys) && c.keys.length <= 4 && c.keys.every(k => Number.isInteger(k) && k >= 0 && k < KEYS) && [c.code, c.layers, c.timeout, c.idle].every(Number.isInteger))) {
     comboAt = null; for (let i = 0; i < combos.length; i++) { combos[i] = {...EMPTY_COMBO(), layers: 0}; await writeCombo(i, true); }

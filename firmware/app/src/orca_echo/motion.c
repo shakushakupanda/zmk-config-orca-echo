@@ -16,12 +16,14 @@
 
 #include "keycode.h"
 #include "orca_echo.h"
-#include "scroll_math.h"
 
 #define SAVE_DELAY_MS 1500
 
 #define DEFAULT_MOTION                                                                             \
-    { .version = ORCA_MOTION_VERSION, .precise_speed = 30, .scroll_smooth = 1, .scroll_glide = 1 }
+    {                                                                                              \
+        .version = ORCA_MOTION_VERSION, .precise_speed = 30, .scroll_smooth = 1,                   \
+        .glide_time_10 = 40, .glide_start = 12, .glide_end = 3,                                    \
+    }
 
 struct orca_motion orca_motion = DEFAULT_MOTION;
 static const struct orca_motion defaults = DEFAULT_MOTION;
@@ -29,7 +31,8 @@ static const struct orca_motion defaults = DEFAULT_MOTION;
 static bool valid(const struct orca_motion *m) {
     return m->version == ORCA_MOTION_VERSION && IN_RANGE(m->precise_speed, 5, 100) &&
            m->precise_layer < ZMK_KEYMAP_LAYERS_LEN && m->precise_layer_2 < ZMK_KEYMAP_LAYERS_LEN &&
-           m->scroll_smooth <= 1 && m->scroll_glide <= SCROLL_GLIDE_MAX;
+           m->scroll_smooth <= 1 && (!m->glide_time_10 || IN_RANGE(m->glide_time_10, 5, 200)) &&
+           IN_RANGE(m->glide_start, 1, 100) && IN_RANGE(m->glide_end, 1, 50);
 }
 
 /* ---- Precise mode: while its key is held, or on one of its layers ---- */
@@ -71,10 +74,17 @@ static const STRUCT_SECTION_ITERABLE(zmk_behavior_ref, zmk_behavior_orca_precise
 /* ---- Flash ---- */
 
 static int load(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg) {
-    struct orca_motion stored;
+    struct orca_motion stored = defaults;
 
-    if (len == sizeof(stored) && read_cb(cb_arg, &stored, sizeof(stored)) == sizeof(stored) &&
-        valid(&stored)) {
+    if ((len != sizeof(stored) && len != ORCA_MOTION_V1_SIZE) ||
+        read_cb(cb_arg, &stored, len) != len) {
+        return 0;
+    }
+    if (len == ORCA_MOTION_V1_SIZE) {
+        stored.version = ORCA_MOTION_VERSION;
+        stored.glide_time_10 = defaults.glide_time_10;
+    }
+    if (valid(&stored)) {
         orca_motion = stored;
     }
     return 0;
