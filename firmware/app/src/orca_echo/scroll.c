@@ -70,7 +70,8 @@ static void scroll_at_once(int32_t x, int32_t y) {
 }
 
 void orca_ball_scroll(int32_t x, int32_t y) {
-    if (!orca_motion.scroll_smooth) {
+    orca_pad_stop();
+    if (!(orca_motion.scroll_smooth & ORCA_SCROLL_SMOOTH)) {
         scroll_at_once(x, y);
         return;
     }
@@ -79,10 +80,12 @@ void orca_ball_scroll(int32_t x, int32_t y) {
     k_work_schedule(&tick_work, K_NO_WAIT);
 }
 
-void orca_ball_scroll_stop(void) {
-    if (k_work_delayable_is_pending(&tick_work)) {
-        atomic_set(&stop_now, 1);
+bool orca_ball_scroll_stop(void) {
+    if (!k_work_delayable_is_pending(&tick_work)) {
+        return false;
     }
+    atomic_set(&stop_now, 1);
+    return true;
 }
 
 /* Any key ends the glide, as putting a finger on a touch pad would. */
@@ -91,6 +94,7 @@ static int on_key(const zmk_event_t *eh) {
 
     if (ev && ev->state) {
         orca_ball_scroll_stop();
+        orca_pad_stop();
     }
     return ZMK_EV_EVENT_BUBBLE;
 }

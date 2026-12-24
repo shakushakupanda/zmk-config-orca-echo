@@ -50,6 +50,9 @@
 #define TAP_MAX_MS 450
 #define TAP_PRESS_MS 20
 
+/* A finger that lay still this long before it left meant to stop. */
+#define REST_BEFORE_LIFT_MS 60
+
 #define DIAG_REVISION 1
 
 enum touch_state { TP_STARTING, TP_NO_ANSWER, TP_RUNNING, TP_PIN_ERROR };
@@ -246,6 +249,10 @@ static void track_touch(void) {
     uint32_t total = 0;
     int samples = 0;
     int zeros = 0;
+    /* As on a Mac, a touch that stops the page does nothing else. */
+    const bool pad_glided = orca_pad_stop();
+    const bool stopped_page = orca_ball_scroll_stop() || pad_glided;
+    int64_t last_moved = began;
 
     while (!line_high(PIN_INT) && zeros < RELEASE_ZERO_READS) {
         uint16_t position = 0;
@@ -274,9 +281,10 @@ static void track_touch(void) {
                         CLAMP(notches, -MAX_NOTCHES_PER_READ, MAX_NOTCHES_PER_READ);
 
                     sent += notches;
+                    last_moved = last_seen;
                     total += abs(step);
                     diag.notches += step;
-                    orca_touch_scroll(step, false);
+                    orca_pad_moved(step, false);
                 }
             }
         }
@@ -287,7 +295,10 @@ static void track_touch(void) {
         return;
     }
     diag.touches++;
-    if ((orca_config.flags & ORCA_FLAG_TAP_R) && last_seen - began <= TAP_MAX_MS && max - min <= TAP_MAX_TRAVEL &&
+    if (last_seen - last_moved <= REST_BEFORE_LIFT_MS) {
+        orca_pad_let_go(false);
+    }
+    if (!stopped_page && (orca_config.flags & ORCA_FLAG_TAP_R) && last_seen - began <= TAP_MAX_MS && max - min <= TAP_MAX_TRAVEL &&
         total <= TAP_MAX_NOTCHES) {
         diag.taps++;
         k_work_submit(&tap_press_work);

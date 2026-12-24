@@ -21,7 +21,7 @@
 
 #define DEFAULT_MOTION                                                                             \
     {                                                                                              \
-        .version = ORCA_MOTION_VERSION, .precise_speed = 30, .scroll_smooth = 1,                   \
+        .version = ORCA_MOTION_VERSION, .precise_speed = 30, .scroll_smooth = ORCA_SCROLL_SMOOTH,  \
         .glide_time_10 = 40, .glide_start = 12, .glide_end = 3,                                    \
     }
 
@@ -31,7 +31,7 @@ static const struct orca_motion defaults = DEFAULT_MOTION;
 static bool valid(const struct orca_motion *m) {
     return m->version == ORCA_MOTION_VERSION && IN_RANGE(m->precise_speed, 5, 100) &&
            m->precise_layer < ZMK_KEYMAP_LAYERS_LEN && m->precise_layer_2 < ZMK_KEYMAP_LAYERS_LEN &&
-           m->scroll_smooth <= 1 && (!m->glide_time_10 || IN_RANGE(m->glide_time_10, 5, 200)) &&
+           !(m->scroll_smooth & ~ORCA_SCROLL_ALL) && (!m->glide_time_10 || IN_RANGE(m->glide_time_10, 5, 200)) &&
            IN_RANGE(m->glide_start, 1, 100) && IN_RANGE(m->glide_end, 1, 50);
 }
 
@@ -108,7 +108,8 @@ static K_WORK_DELAYABLE_DEFINE(save_work, save_handler);
 #define COMMAND_WRITE 0xE5
 #define COMMAND_DEFAULTS 0xE6
 #define MOTION_AT 2
-BUILD_ASSERT(MOTION_AT + sizeof(struct orca_motion) <= 32);
+#define FEATURE_PAD_GLIDE 0x01 /* in the last byte of a reply */
+BUILD_ASSERT(MOTION_AT + sizeof(struct orca_motion) < 32);
 
 bool orca_motion_command(uint8_t *data, uint8_t length) {
     struct orca_motion wanted = defaults;
@@ -127,6 +128,7 @@ bool orca_motion_command(uint8_t *data, uint8_t length) {
     }
     memset(&data[1], 0, length - 1);
     data[1] = ok;
+    data[31] = FEATURE_PAD_GLIDE;
     memcpy(&data[MOTION_AT], &orca_motion, sizeof(orca_motion));
     return true;
 }

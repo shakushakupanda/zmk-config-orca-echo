@@ -228,7 +228,11 @@ static void handle_sensor(const uint8_t *payload, uint8_t length) {
     diag.sensor_counts[MIN(payload[0], SENSOR_KINDS - 1)]++;
     if (payload[0] == SENSOR_LEFT_PAD) {
         if (value1 == 0) {
-            orca_touch_scroll(CLAMP(value2, -8, 8), true);
+            const int32_t notches = CLAMP(value2, -8, 8);
+
+            if (notches) {
+                orca_pad_moved(notches, true);
+            }
         }
         return;
     }

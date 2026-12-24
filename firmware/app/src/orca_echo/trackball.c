@@ -549,6 +549,7 @@ static void trackball_thread(void *a, void *b, void *c) {
             orca_ball_scroll(out_x, out_y);
         } else {
             orca_ball_scroll_stop();
+            orca_pad_stop();
             atomic_add(&pending_x, out_x);
             atomic_add(&pending_y, out_y);
             k_work_schedule(&send_work, K_NO_WAIT);

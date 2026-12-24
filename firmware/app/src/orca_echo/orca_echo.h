@@ -75,12 +75,16 @@ struct orca_motion {
     uint8_t precise_speed;   /* 5..100 % of the usual speed */
     uint8_t precise_layer;   /* 0 = none */
     uint8_t precise_layer_2;
-    uint8_t scroll_smooth;   /* 0 or 1 */
+    uint8_t scroll_smooth;   /* ORCA_SCROLL_ bits */
     /* Version 1 had a choice of three lengths in place of these. */
     uint8_t glide_time_10;   /* x 10 ms until 37 % of the speed is left; 0 = no glide */
     uint8_t glide_start;     /* notches a second from which a roll glides on */
     uint8_t glide_end;       /* notches a second at which it stops */
 } __packed;
+
+#define ORCA_SCROLL_SMOOTH 0x01    /* the ball */
+#define ORCA_SCROLL_PADS_STOP 0x02 /* no glide after a swipe on a pad */
+#define ORCA_SCROLL_ALL 0x03
 
 extern struct orca_motion orca_motion;
 void orca_motion_load(void);
@@ -91,7 +95,12 @@ int32_t orca_pointer_percent(void);
 
 /* Scroll by motion of the ball; and end what is left of it. */
 void orca_ball_scroll(int32_t x, int32_t y);
-void orca_ball_scroll_stop(void);
+bool orca_ball_scroll_stop(void); /* true if there was something left */
+
+/* A swipe on a touch pad: its notches, and the finger leaving. Stop ends the glide of both. */
+void orca_pad_moved(int32_t notches, bool left);
+void orca_pad_let_go(bool left);
+bool orca_pad_stop(void);
 
 /* Raw HID commands D4 (read), D5 (write) and D6 (defaults) for the settings, D7 for pressed
  * keys and active layers, D8 (read) and D9 (write) for the hold-tap flavor of single keys. */

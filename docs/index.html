@@ -404,7 +404,7 @@ const F = {cpi: 1, angle: 2, speedR: 3, speedL: 4, flags: 5, scrollLayer: 6, scr
 const SIZE = {2: 19, 3: 21, 4: 25, 5: 29};                  // settings bytes by version
 const MONA2 = ["WIN", "MAC", "NUM_W", "NUM_M", "MOUSE_W", "MOUSE_M", "SCRL_W", "SCRL_M", "FN_W", "FN_M", "BLE_W", "BLE_M"];
 let layers = [], names = [], layer = 0, selected = null, slot = "tap", tab = "key", group = "keyboard", mods = 0;
-let motion = null, layerBase = null, clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
+let motion = null, padsGlide = false, layerBase = null, clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
 /* Combos: {keys, code, layers, timeout, idle, slow}; macros: lists of [kind, value]. null: the firmware has none. */
 let combos = null, comboAt = null, macros = null, macroAt = 0, macroNames = [], stepKind = 0, stepsMax = 0;
 const PRECISE = 0x7d40;
@@ -470,7 +470,7 @@ async function load() {
   render();
 }
 const M = {speed: 1, layer: 2, layer2: 3, smooth: 4, glide: 5, start: 6, end: 7}, MOTION_SIZES = {1: 6, 2: 8};          // struct orca_motion; null: the firmware has none
-async function loadMotion() { const r = await request([0xe4]); const size = MOTION_SIZES[r[2]]; motion = r[0] === 0xe4 && size ? r.slice(2, 2 + size) : null; }
+async function loadMotion() { const r = await request([0xe4]); const size = MOTION_SIZES[r[2]]; padsGlide = !!(r[31] & 1); motion = r[0] === 0xe4 && size ? r.slice(2, 2 + size) : null; }
 let motionTimer = 0;
 async function sendMotion(values) {
   const r = await request([0xe5, 0, ...values]); motion = r.slice(2, 2 + motion.length);
@@ -489,9 +489,14 @@ function motionSpeed() {
   return setting("精密モードの速さ", "普段の速さに対する割合です。", i, out);
 }
 function motionSmooth() {
-  const i = el("input", {type: "checkbox", className: "sw", checked: !!motion[M.smooth]});
-  i.onchange = () => { motion[M.smooth] = +i.checked; saveMotion(); };
+  const i = el("input", {type: "checkbox", className: "sw", checked: !!(motion[M.smooth] & 1)});
+  i.onchange = () => { motion[M.smooth] = motion[M.smooth] & ~1 | i.checked; saveMotion(); };
   return setting("なめらかにする", "動きをならして送ります。オフなら余韻も付きません。", i);
+}
+function padGlide() {
+  const i = el("input", {type: "checkbox", className: "sw", checked: !(motion[M.smooth] & 2)});
+  i.onchange = () => { motion[M.smooth] = motion[M.smooth] & ~2 | (i.checked ? 0 : 2); saveMotion(); };
+  return setting("指を離したあとも流れる", "Macのトラックパッドのような余韻です。長さなどは「トラックボール」タブの設定と共通です。", i);
 }
 function motionGlide() {
   if (motion.length === 6) {
@@ -961,7 +966,7 @@ function renderPads() {
   const speeds = ["とても遅い", "遅い", "標準", "速い", "とても速い"], side = (name, key, reverse, tap) => [heading(name), two(slider("スクロールの速さ", "", key, 0, 4, v => speeds[v]), toggle("スクロールを逆向きにする", "", reverse), toggle("タップをキーとして使う", "割り当ては、図の縦長のパッドを選んで変えられます。", tap))];
   const wheel = (name, key) => { const s = el("select", {}, ...WHEEL.map(([c, n]) => new Option(n, c))); if (!WHEEL.some(([c]) => c === config[F[key]])) s.append(new Option(keyName(config[F[key]]), config[F[key]])); s.value = config[F[key]]; s.onchange = () => { config[F[key]] = +s.value; saveConfig(); }; return setting(name, "", s); };
   const [first, ...rest] = side("左のパッド", "speedL", 2, 8); first.style.marginTop = 0;
-  $("pads").replaceChildren(first, ...rest, ...side("右のパッド", "speedR", 1, 4), heading("左手のホイール"), two(wheel("一方へ回す", "wheelUp"), wheel("反対へ回す", "wheelDown")),
+  $("pads").replaceChildren(first, ...rest, ...side("右のパッド", "speedR", 1, 4), ...(motion && padsGlide ? [heading("余韻"), two(padGlide())] : []), heading("左手のホイール"), two(wheel("一方へ回す", "wheelUp"), wheel("反対へ回す", "wheelDown")),
     el("div", {className: "row", style: "margin:12px 0 0"}, button("回す向きを入れ替える", () => { [config[F.wheelUp], config[F.wheelDown]] = [config[F.wheelDown], config[F.wheelUp]]; saveConfig(); renderPane(); })));
 }
 function chargeToggle() {
