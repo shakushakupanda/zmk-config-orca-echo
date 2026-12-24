@@ -2,7 +2,7 @@ Changes to https://github.com/Keychron/zmk, commit 7f8d16732a3782e237915bff30a1f
 MIT License, Copyright (c) 2020 The ZMK Contributors.
 
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index 884b3d3..e3f7898 100644
+index 884b3d3..05487f4 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -180,7 +180,10 @@ add_subdirectory_ifdef(CONFIG_SETTINGS src/settings/)
@@ -28,7 +28,7 @@ index 884b3d3..e3f7898 100644
  # rgb_matrix_drivers.c
  zephyr_code_relocate(FILES src/rgb/rgb_matrix_drivers.c LOCATION ITCM)
  # battery.c
-@@ -239,6 +244,25 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
+@@ -239,6 +244,28 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
  target_sources_ifdef(CONFIG_ZMK_SSD1306 app PRIVATE src/disp.c)
  target_sources(app PRIVATE src/gatt_disc.c)
  
@@ -38,10 +38,13 @@ index 884b3d3..e3f7898 100644
 +  target_sources(app PRIVATE src/orca_echo/touchpad.c)
 +  target_sources(app PRIVATE src/orca_echo/link.c)
 +  target_sources(app PRIVATE src/orca_echo/config.c)
++  target_sources(app PRIVATE src/orca_echo/host_os.c)
 +  target_sources(app PRIVATE src/orca_echo/keycode.c)
 +  target_sources(app PRIVATE src/orca_echo/keymap_store.c)
 +  target_sources(app PRIVATE src/orca_echo/mouse_keys.c)
 +  target_sources(app PRIVATE src/orca_echo/settings_usb.c)
++  # host_os.c looks at what the computer asks for while it sets up USB.
++  zephyr_ld_options(-Wl,--wrap=usb_dc_ep_read)
 +  # Four hex digits that change with the default keymap; used by src/orca_echo/keymap_store.c.
 +  set(ORCA_KEYMAP ${CMAKE_CURRENT_SOURCE_DIR}/boards/shields/orca_echo_right/orca_echo_right.keymap)
 +  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ORCA_KEYMAP})

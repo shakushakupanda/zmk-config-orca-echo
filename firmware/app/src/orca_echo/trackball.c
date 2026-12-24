@@ -60,6 +60,7 @@
 #define DIAG_COMMAND_TOUCH 0xD1
 #define DIAG_COMMAND_LINK 0xD2
 #define DIAG_COMMAND_LINK_SENSOR 0xD3
+#define DIAG_COMMAND_HOST_OS 0xDA
 #define CONFIG_COMMAND_FIRST 0xD4
 #define CONFIG_COMMAND_LAST 0xD9
 #define DIAG_REVISION 1
@@ -476,6 +477,7 @@ bool orca_device_command(uint8_t *data, uint8_t length) {
     void (*fill)(uint8_t *data) = data[0] == DIAG_COMMAND_TOUCH         ? orca_touch_diag
                                   : data[0] == DIAG_COMMAND_LINK        ? orca_link_diag
                                   : data[0] == DIAG_COMMAND_LINK_SENSOR ? orca_link_sensor_diag
+                                  : data[0] == DIAG_COMMAND_HOST_OS     ? orca_host_os_diag
                                                                         : NULL;
 
     if (fill) {

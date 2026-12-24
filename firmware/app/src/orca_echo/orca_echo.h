@@ -4,6 +4,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* The system the keyboard is plugged into, as far as host_os.c can tell. */
+enum orca_host_os {
+    ORCA_HOST_UNKNOWN,
+    ORCA_HOST_WINDOWS,
+    ORCA_HOST_MAC, /* also iPhone and iPad */
+    ORCA_HOST_LINUX, /* also Android */
+    ORCA_HOST_COUNT,
+};
+#define ORCA_KEEP_LAYER 0xFF
+
 /* User settings, also the byte layout used on the raw HID interface and in flash. */
 struct orca_config {
     uint8_t version;
@@ -30,11 +40,14 @@ struct orca_config {
     /* Added in version 3 */
     uint8_t scroll_layer_2;    /* a second layer like scroll_layer */
     uint8_t mod_tap_quick_tap; /* quick_tap is for layer-taps only since then */
+    /* Added in version 4: layer to start on, by enum orca_host_os; ORCA_KEEP_LAYER for none. */
+    uint8_t os_layer[ORCA_HOST_COUNT];
 };
 
-#define ORCA_CONFIG_VERSION 3
+#define ORCA_CONFIG_VERSION 4
 #define ORCA_CONFIG_V1_SIZE 11
 #define ORCA_CONFIG_V2_SIZE 19
+#define ORCA_CONFIG_V3_SIZE 21
 #define ORCA_KEYS 56 /* 4 rows of 14, both halves */
 #define ORCA_FLAG_REVERSE_R 0x01
 #define ORCA_FLAG_REVERSE_L 0x02
@@ -52,6 +65,10 @@ void orca_config_command(uint8_t *data);
 /* Called after orca_config changed. */
 void orca_trackball_config_changed(void);
 void orca_link_config_changed(void);
+void orca_host_os_config_changed(void);
+
+/* False until the settings in flash were read. */
+bool orca_config_ready(void);
 
 /* Load the keys changed on the settings page. The settings system must be ready. */
 void orca_keymap_load(void);
@@ -79,3 +96,6 @@ void orca_touch_diag(uint8_t *data);
 /* The same for the link to U2 and the left half. */
 void orca_link_diag(uint8_t *data);
 void orca_link_sensor_diag(uint8_t *data);
+
+/* The same for the connected system: command DA. */
+void orca_host_os_diag(uint8_t *data);

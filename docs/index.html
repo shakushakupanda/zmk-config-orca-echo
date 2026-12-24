@@ -173,11 +173,13 @@ dialog .row{justify-content:flex-end;margin:16px 0 0}
         <button role="tab" data-tab="holding">長押しの判定</button>
         <button role="tab" data-tab="ball">トラックボール</button>
         <button role="tab" data-tab="pads">パッドとホイール</button>
+        <button role="tab" data-tab="host">接続先のOS</button>
       </div>
       <div class="pane" id="key"></div>
       <div class="pane" id="holding" hidden></div>
       <div class="pane" id="ball" hidden></div>
       <div class="pane" id="pads" hidden></div>
+      <div class="pane" id="host" hidden></div>
     </div>
   </main>
 </div>
@@ -292,9 +294,9 @@ function request(bytes) {
 }
 const onReport = e => waiting?.(new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
 
-const OLD_SETTINGS = [11, 19];                       // sizes used by earlier firmware and files
-const F = {cpi: 1, angle: 2, speedR: 3, speedL: 4, flags: 5, scrollLayer: 6, scrollStep: 7, mouseLayer: 8, timeout: 9, threshold: 10, modFlavor: 11, modTerm: 12, layerFlavor: 13, layerTerm: 14, quick: 15, idle: 16, wheelUp: 17, wheelDown: 18, scrollLayer2: 19, modQuick: 20};
-const SIZE = {2: 19, 3: 21};                        // settings bytes by version
+const OLD_SETTINGS = [11, 19, 21];                     // sizes used by earlier firmware and files
+const F = {cpi: 1, angle: 2, speedR: 3, speedL: 4, flags: 5, scrollLayer: 6, scrollStep: 7, mouseLayer: 8, timeout: 9, threshold: 10, modFlavor: 11, modTerm: 12, layerFlavor: 13, layerTerm: 14, quick: 15, idle: 16, wheelUp: 17, wheelDown: 18, scrollLayer2: 19, modQuick: 20, hostLayers: 21};
+const SIZE = {2: 19, 3: 21, 4: 25};                  // settings bytes by version
 const MONA2 = ["WIN", "MAC", "NUM_W", "NUM_M", "MOUSE_W", "MOUSE_M", "SCRL_W", "SCRL_M", "FN_W", "FN_M", "BLE_W", "BLE_M"];
 let layers = [], names = [], layer = 0, selected = null, slot = "tap", tab = "key", group = "keyboard", mods = 0;
 let clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
@@ -469,7 +471,7 @@ function renderPane() {
   for (const b of $("tabs").children) { const on = b.dataset.tab === tab; b.setAttribute("aria-selected", on); $(b.dataset.tab).hidden = !on; }
   if (tab === "key") return renderKey();
   if (!config) return $(tab).replaceChildren(el("p", {textContent: NEED}));
-  ({holding: renderHolding, ball: renderBall, pads: renderPads})[tab]();
+  ({holding: renderHolding, ball: renderBall, pads: renderPads, host: renderHost})[tab]();
 }
 function renderKey() {
   if (selected === null) return $("key").replaceChildren(el("p", {className: "note", textContent: "上の図で、変えたいキーを選んでください。"}));
@@ -611,9 +613,27 @@ function renderPads() {
   $("pads").replaceChildren(first, ...rest, ...side("右のパッド", "speedR", 1, 4), heading("左手のホイール"), two(wheel("一方へ回す", "wheelUp"), wheel("反対へ回す", "wheelDown")),
     el("div", {className: "row", style: "margin:12px 0 0"}, button("回す向きを入れ替える", () => { [config[F.wheelUp], config[F.wheelDown]] = [config[F.wheelDown], config[F.wheelUp]]; saveConfig(); renderPane(); })), resetSettings());
 }
+const KEEP_LAYER = 255, HOSTS = ["判別できない", "Windows", "Mac・iPhone・iPad", "Linux・Android"];
+async function renderHost() {
+  const pane = $("host");
+  if (config.length <= F.hostLayers) return pane.replaceChildren(el("p", {textContent: "この設定には、テスト版12以降のファームが必要です。"}));
+  const now = el("strong", {textContent: "確認中…"}), log = el("p", {className: "note"});
+  const choose = (host, note) => {
+    const at = F.hostLayers + host, s = el("select", {}, new Option("変えない", KEEP_LAYER), ...layers.map((_, l) => new Option(layerName(l), l))); s.value = config[at];
+    s.onchange = () => { config[at] = +s.value; saveConfig(); };
+    return setting(HOSTS[host], note, s);
+  };
+  pane.replaceChildren(el("p", {}, "今つながっている相手：", now), el("p", {className: "note", textContent: "USBをつなぐと相手のOSを見分けて、選んだレイヤーに切り替えます。そのあとキーで切り替えたレイヤーは、つなぎ直すまで変わりません。"}),
+    el("div", {style: "height:12px"}), two(choose(1, ""), choose(2, ""), choose(3, ""), choose(0, "切替器やゲーム機などで、OSが分からないときの設定です。")), log, resetSettings());
+  try {
+    const r = await request([0xda]); if (r[0] !== 0xda) throw 0;
+    now.textContent = HOSTS[r[1]] ?? HOSTS[0];
+    log.textContent = "判別が違うときは、この記録を教えてください：" + range(0, Math.min(r[3], 9) - 1).map(i => [r[4 + i * 3], r[5 + i * 3], r[6 + i * 3]].join("-")).join(" ");
+  } catch { now.textContent = HOSTS[0]; }
+}
 function resetSettings() {
-  return el("div", {className: "row", style: "margin:20px 0 0;padding-top:14px;border-top:1px solid var(--line)"}, button("ボール・パッド・長押しの設定を初期値に戻す", guard(async () => {
-    if (!await ask("ボール、パッド、ホイール、長押しの判定を初期値に戻します。キーマップは変わりません。", "初期値に戻す")) return;
+  return el("div", {className: "row", style: "margin:20px 0 0;padding-top:14px;border-top:1px solid var(--line)"}, button("キーマップ以外の設定を初期値に戻す", guard(async () => {
+    if (!await ask("ボール、パッド、ホイール、長押しの判定、接続先のOSの設定を初期値に戻します。キーマップは変わりません。", "初期値に戻す")) return;
     config = (await request([0xd6])).slice(2, 2 + config.length); render(); say("初期値に戻しました");
   })));
 }

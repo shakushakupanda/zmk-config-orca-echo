@@ -56,6 +56,10 @@
         .wheel_up = ORCA_CODE_VOLUME_UP,                                                             \
         .wheel_down = ORCA_CODE_VOLUME_DOWN,                                                         \
         .scroll_layer_2 = 7,                                                                       \
+        .os_layer = {[ORCA_HOST_UNKNOWN] = ORCA_KEEP_LAYER,                                        \
+                     [ORCA_HOST_WINDOWS] = 0,                                                      \
+                     [ORCA_HOST_MAC] = 1,                                                          \
+                     [ORCA_HOST_LINUX] = 0},                                                       \
     }
 
 static const struct orca_config defaults = DEFAULT_CONFIG;
@@ -68,6 +72,11 @@ void behavior_hold_tap_tune(const char *behavior, int flavor, int tapping_term_m
                             int require_prior_idle_ms);
 
 static bool config_valid(const struct orca_config *c) {
+    for (int i = 0; i < ORCA_HOST_COUNT; i++) {
+        if (c->os_layer[i] != ORCA_KEEP_LAYER && c->os_layer[i] >= ZMK_KEYMAP_LAYERS_LEN) {
+            return false;
+        }
+    }
     return c->version == ORCA_CONFIG_VERSION && IN_RANGE(c->cpi_100, 2, 32) &&
            IN_RANGE(c->angle, -45, 45) && c->touch_speed_r <= 4 && c->touch_speed_l <= 4 &&
            !(c->flags & ~ORCA_FLAG_ALL) && c->scroll_layer < ZMK_KEYMAP_LAYERS_LEN &&
@@ -82,10 +91,17 @@ static bool config_valid(const struct orca_config *c) {
            c->mod_tap_quick_tap <= 100;
 }
 
+/* Set once the settings in flash were read. */
+static bool loaded;
+bool orca_config_ready(void) { return loaded; }
+
 static void config_apply(const struct orca_config *fresh) {
     orca_config = *fresh;
     orca_trackball_config_changed();
     orca_link_config_changed();
+    if (loaded) {
+        orca_host_os_config_changed();
+    }
     static const char *const mod_taps[] = {"mod_tap", "mod_tap_mouse"};
     static const char *const layer_taps[] = {"layer_tap", "layer_tap_mouse"};
 
@@ -121,13 +137,18 @@ static int config_set(const char *name, size_t len, settings_read_cb read_cb, vo
         return -ENOENT;
     }
     struct orca_config stored = defaults;
-    if (len != sizeof(stored) && len != ORCA_CONFIG_V1_SIZE && len != ORCA_CONFIG_V2_SIZE) {
+    if (len != sizeof(stored) && len != ORCA_CONFIG_V1_SIZE && len != ORCA_CONFIG_V2_SIZE &&
+        len != ORCA_CONFIG_V3_SIZE) {
         return 0;
     }
     if (read_cb(cb_arg, &stored, len) != len) {
         return 0;
     }
-    /* Older versions belong to another keymap, so what depends on its layers and hold-taps
+    if (len == ORCA_CONFIG_V3_SIZE) {
+        stored.version = ORCA_CONFIG_VERSION;
+        len = sizeof(stored);
+    }
+    /* Versions 1 and 2 belong to another keymap, so what depends on its layers and hold-taps
      * starts from the defaults. The feel of the ball, pads and wheel is kept. */
     if (len != sizeof(stored)) {
         stored.version = ORCA_CONFIG_VERSION;
@@ -153,6 +174,7 @@ static void load_handler(struct k_work *work) {
         settings_load_subtree("orca");
         orca_keymap_load();
     }
+    loaded = true;
 }
 static K_WORK_DELAYABLE_DEFINE(load_work, load_handler);
 
