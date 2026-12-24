@@ -101,6 +101,8 @@ input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
 .sw::after{content:"";position:absolute;left:3px;top:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .12s}
 .sw:checked{background:var(--accent)}.sw:checked::after{left:20px}
 select,input[type=text]{background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+#picker{justify-content:center;min-height:36px;margin:0 0 8px}
+.cap.picked{outline:3px solid var(--accent);outline-offset:1px;z-index:2}
 .steps{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 12px;padding:10px;border:1px solid var(--line);border-radius:10px;min-height:50px;max-height:190px;overflow-y:auto}
 .steps button{padding:3px 9px;font-size:13px}
 .steps .hold{border-color:var(--accent)}
@@ -172,6 +174,7 @@ dialog .row{justify-content:flex-end;margin:16px 0 0}
   </aside>
   <main>
     <div class="title"><span class="dot"></span><h2 id="layerName"></h2><button id="rename">名前を変える</button><span class="note" id="layerNote"></span></div>
+    <div class="row" id="picker" hidden></div>
     <div class="scroller"><div id="board"></div></div>
     <input id="try" type="text" placeholder="ここで試し打ちできます" aria-label="試し打ち" autocomplete="off" spellcheck="false">
     <div class="card">
@@ -314,6 +317,7 @@ const MONA2 = ["WIN", "MAC", "NUM_W", "NUM_M", "MOUSE_W", "MOUSE_M", "SCRL_W", "
 let layers = [], names = [], layer = 0, selected = null, slot = "tap", tab = "key", group = "keyboard", mods = 0;
 let clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
 /* Combos: {keys, code, layers, timeout, idle, slow}; macros: lists of [kind, value]. null: the firmware has none. */
+let picked = null;                                      // keys being chosen on the board for a combo; null: not choosing
 let combos = null, comboAt = null, macros = null, macroAt = 0, macroNames = [], stepKind = 0, stepsMax = 0;
 const MACRO = 0x7700, macroName = i => macroNames[i] || "マクロ" + (i + 1);
 const paired = () => layers.length === MONA2.length;   // even layers sit on WIN, odd ones on MAC
@@ -335,14 +339,18 @@ async function close() {
   $("welcome").hidden = false; $("app").hidden = $("tools").hidden = true; setState("", "未接続");
 }
 async function loadCombos() {
-  const first = await request([0xdb, 0]); comboAt = null;
+  const first = await request([0xdb, 0]); comboAt = picked = null;
   if (first[0] !== 0xdb) { combos = null; return; }
   combos = [];
   for (let i = 0; i < first[2]; i++) {
-    const r = i ? await request([0xdb, i]) : first;
-    combos.push({keys: [...r.slice(4, 8)].filter(k => k < KEYS), code: r[8] | r[9] << 8, layers: r[10] | r[11] << 8, timeout: r[12] * 5, idle: r[13] * 10, slow: !!(r[14] & 1)});
+    combos.push(readCombo(i ? await request([0xdb, i]) : first));
   }
 }
+const readCombo = r => ({keys: [...r.slice(4, 8)].filter(k => k < KEYS), code: r[8] | r[9] << 8, layers: r[10] | r[11] << 8, timeout: r[12] * 5, idle: r[13] * 10, slow: !!(r[14] & 1)});
+/** Forget a combo that was left without enough keys or an action: show what the keyboard has. */
+const dropUnfinished = guard(async () => {
+  for (let i = 0; combos && i < combos.length; i++) if (i !== comboAt && combos[i].keys.length && (combos[i].keys.length < 2 || !combos[i].code)) { combos[i] = readCombo(await request([0xdb, i])); if (tab === "combo") renderPane(); }
+});
 async function loadMacros() {
   const limits = await request([0xdd, 0xff]);
   if (limits[0] !== 0xdd) { macros = null; return; }
@@ -426,7 +434,7 @@ async function step(from, to, text) {
 }
 
 /* ---------- drawing: layers and board ---------- */
-function render() { renderLayers(); renderBoard(); renderPane(); $("undo").disabled = !past.length; $("redo").disabled = !future.length;
+function render() { renderLayers(); renderPicker(); renderBoard(); renderPane(); $("undo").disabled = !past.length; $("redo").disabled = !future.length;
   document.querySelectorAll("[data-legend]").forEach(b => b.setAttribute("aria-pressed", b.dataset.legend === legend)); }
 function renderLayers() {
   $("layers").replaceChildren(...layers.map((keys, l) => {
@@ -455,7 +463,7 @@ function renderBoard() {
     const text = shown.kind === "none" ? "" : shown.kind === "through" ? "▽" : tapName(shown, shownCode);
     const below = shown.hold ? holdName(shown.hold) : shown.kind === "layer" ? shown.layerKind[2] : pad ? "タップ" : "";
     const inCombo = tab === "combo" && comboAt !== null;
-    const b = button("", () => { if (inCombo) return toggleComboKey(p); selected = p; tab = "key"; const now = parse(layers[layer][p]); mods = now.mods || 0; slot = "tap"; group = groupOf(now); render(); }, inCombo ? combos[comboAt].keys.includes(p) : tab !== "combo" && tab !== "macro" && p === selected, "cap");
+    const b = button("", e => { if (picked) return pickKey(p); if (combos && (e.shiftKey || e.metaKey || e.ctrlKey)) return startPicking(tab === "key" && selected !== null && selected !== p ? [selected, p] : [p]); if (inCombo) return toggleComboKey(p); if (tab === "combo") return startPicking([p]); selected = p; tab = "key"; const now = parse(layers[layer][p]); mods = now.mods || 0; slot = "tap"; group = groupOf(now); render(); }, picked ? picked.includes(p) : inCombo ? combos[comboAt].keys.includes(p) : tab !== "combo" && tab !== "macro" && p === selected, "cap");
     b.append(el("b", {textContent: CAP_TEXT[text] || text})); if (below) b.append(el("span", {className: "h", textContent: below}));
     b.dataset.p = p; b.classList.toggle("long", (CAP_TEXT[text] || text).length > 4); b.classList.toggle("through", own.kind === "through"); b.classList.toggle("none", own.kind === "none");
     b.classList.toggle("pad", pad); b.classList.toggle("down", pressed.has(p));
@@ -615,6 +623,29 @@ async function writeCombo(at, quiet) {
   if (r[0] !== 0xdc) { const open = comboAt; await loadCombos(); comboAt = open; render(); throw new Error("このコンボは保存できませんでした。1つのキーに使えるコンボは12個までです。"); }
   if (!quiet) say("コンボを保存しました");
 }
+/* Choose keys on the board first, then set up the combo for them. */
+function startPicking(keys = []) { picked = []; comboAt = null; keys.forEach(p => pickKey(p, true)); render(); dropUnfinished(); }
+function pickKey(p, quiet) {
+  if (p === PAD_L || p === PAD_R) return say("パッドのタップは、コンボには使えません。", true);
+  if (!picked.includes(p) && picked.length === 4) return say("コンボに使えるキーは4つまでです。", true);
+  picked = picked.includes(p) ? picked.filter(k => k !== p) : [...picked, p].sort((a, b) => a - b);
+  if (!quiet) render();
+}
+function finishPicking() {
+  const keys = picked, same = combos.findIndex(c => c.keys.join() === keys.join()), free = combos.findIndex(c => !c.keys.length);
+  if (same < 0 && free < 0) return say(`コンボは${combos.length}個までです。使わないものを消してください。`, true);
+  picked = null; tab = "combo";
+  if (same < 0) combos[free] = {...EMPTY_COMBO(), keys};
+  openCombo(same < 0 ? free : same); dropUnfinished();
+  if (same >= 0) say("この組み合わせのコンボを開きました");
+}
+function renderPicker() {
+  const bar = $("picker"); bar.hidden = !combos;
+  if (!combos) return;
+  if (!picked) return bar.replaceChildren(button("キーを選んでコンボを作る", () => startPicking()), el("span", {className: "note", textContent: "Shiftを押しながらキーをクリックしても始められます"}));
+  const go = button("コンボの設定へ", finishPicking, undefined, "primary"); go.disabled = picked.length < 2;
+  bar.replaceChildren(el("strong", {textContent: picked.length ? picked.map(comboKey).join(" + ") : "同時に押すキーを、図で2〜4個選んでください"}), go, button("やめる", () => { picked = null; render(); }));
+}
 const EMPTY_COMBO = () => ({keys: [], code: 0, layers: (1 << layers.length) - 1, timeout: 50, idle: 0, slow: false});
 function toggleComboKey(p) {
   const keys = combos[comboAt].keys;
@@ -622,7 +653,7 @@ function toggleComboKey(p) {
   if (!keys.includes(p) && keys.length === 4) return say("コンボに使えるキーは4つまでです。", true);
   changeCombo({keys: keys.includes(p) ? keys.filter(k => k !== p) : [...keys, p].sort((a, b) => a - b)});
 }
-function openCombo(i) { comboAt = i; const now = parse(combos[i].code); mods = now.mods || 0; slot = "tap"; group = now.kind === "none" ? "keyboard" : groupOf(now); render(); }
+function openCombo(i) { picked = null; comboAt = i; const now = parse(combos[i].code); mods = now.mods || 0; slot = "tap"; group = now.kind === "none" ? "keyboard" : groupOf(now); render(); }
 function comboSlider(name, note, key, min, max, step, text) {
   const c = combos[comboAt], out = el("output"), i = el("input", {type: "range", min, max, step}); i.value = c[key];
   const show = () => { out.textContent = text(+i.value); }; show();
@@ -632,10 +663,10 @@ function comboSlider(name, note, key, min, max, step, text) {
 function renderCombo() {
   const pane = $("combo"); if (!combos) return pane.replaceChildren(el("p", {textContent: NEED_13}));
   const shown = combos.map((c, i) => [c, i]).filter(([c, i]) => c.keys.length || i === comboAt), free = combos.findIndex((c, i) => !c.keys.length && i !== comboAt);
-  const add = button("＋ コンボを追加", () => { combos[free] = EMPTY_COMBO(); openCombo(free); }); add.disabled = free < 0;
-  const list = el("div", {className: "list"}, ...shown.map(([c, i]) => { const b = button(comboText(c), () => openCombo(i), i === comboAt); b.append(el("small", {textContent: "→ " + (c.code ? describe(c.code) : "未設定")})); return b; }), add,
+  const add = button("＋ キーを選んで追加", () => startPicking()); add.disabled = free < 0;
+  const list = el("div", {className: "list"}, ...shown.map(([c, i]) => { const b = button(comboText(c), () => { openCombo(i); dropUnfinished(); }, i === comboAt); b.append(el("small", {textContent: "→ " + (c.code ? describe(c.code) : "未設定")})); return b; }), add,
     button("初期のコンボに戻す", guard(async () => { if (!await ask("コンボをすべて初期の2つに戻します。", "戻す")) return; await request([0xdc, 0xff]); await loadCombos(); render(); say("コンボを初期値に戻しました"); })));
-  if (comboAt === null) return pane.replaceChildren(el("div", {className: "edit"}, list, el("p", {className: "note", textContent: "いくつかのキーを同時に押したときの動きを決めます。左から選ぶか、追加してください。"})));
+  if (comboAt === null) return pane.replaceChildren(el("div", {className: "edit"}, list, el("p", {className: "note", textContent: "いくつかのキーを同時に押したときの動きを決めます。左から選ぶか、上の図でキーを選んで追加してください。"})));
   const c = combos[comboAt], now = parse(c.code), all = (1 << layers.length) - 1, canHold = now.kind === "key" && mayHold(now.tap) && !now.mods;
   if (slot === "hold" && !canHold) slot = "tap";
   const side = (id, label, text, on = true) => { const b = button("", () => { slot = id; renderPane(); }, slot === id, "chip"); b.append(label + "：", el("strong", {textContent: text})); b.disabled = !on; return b; };
@@ -943,7 +974,7 @@ function ask(text, yes, value) {
   return new Promise(r => d.addEventListener("close", () => { const ok = d.returnValue === "yes"; r(value === undefined ? ok : ok ? i.value.trim() : null); }, {once: true}));
 }
 $("askNo").onclick = () => $("ask").close("no");
-$("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; slot = "tap"; mods = 0; if (tab === "macro") group = "keyboard"; render(); } };
+$("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; picked = null; if (tab !== "combo") { comboAt = null; dropUnfinished(); } slot = "tap"; mods = 0; if (tab === "macro") group = "keyboard"; render(); } };
 $("connect").onclick = guard(async () => { const found = (await navigator.hid.requestDevice({filters: [{...ORCA, usagePage: 0xff60, usage: 0x61}]})).find(d => hasPage(d, 0xff60)); if (found) await open(found); });
 $("disconnect").onclick = guard(close);
 $("undo").onclick = guard(() => step(past, future, "元に戻しました"));
@@ -971,7 +1002,7 @@ $("file").onchange = guard(async () => {
   }
   if (config && bytes(data.flavors, KEYS, 4)) for (let p = 0; p < KEYS; p++) if (data.flavors[p] !== flavors[p]) { await request([0xd9, p, data.flavors[p]]); flavors[p] = data.flavors[p]; }
   if (combos && Array.isArray(data.combos) && data.combos.length === combos.length && data.combos.every(c => c && Array.isArray(c.keys) && c.keys.length <= 4 && c.keys.every(k => Number.isInteger(k) && k >= 0 && k < KEYS) && [c.code, c.layers, c.timeout, c.idle].every(Number.isInteger))) {
-    comboAt = null; for (let i = 0; i < combos.length; i++) { combos[i] = {...EMPTY_COMBO(), layers: 0}; await writeCombo(i, true); }
+    comboAt = picked = null; for (let i = 0; i < combos.length; i++) { combos[i] = {...EMPTY_COMBO(), layers: 0}; await writeCombo(i, true); }
     for (let i = 0; i < combos.length; i++) if (data.combos[i].keys.length) { combos[i] = data.combos[i]; await writeCombo(i, true); }
   }
   if (macros && Array.isArray(data.macros) && data.macros.length === macros.length && data.macros.every(m => Array.isArray(m) && m.length <= stepsMax && m.every(t => bytes(t, 2, 0xffff)))) {
