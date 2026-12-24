@@ -322,6 +322,12 @@ static void send_work_handler(struct k_work *work) {
 }
 static K_WORK_DEFINE(send_work, send_work_handler);
 
+void orca_pointer_move(int32_t x, int32_t y) {
+    atomic_add(&pending_x, x);
+    atomic_add(&pending_y, y);
+    k_work_submit(&send_work);
+}
+
 void orca_pointer_add_wheel(int32_t notches) {
     atomic_add(&pending_wheel, notches);
     k_work_submit(&send_work);
@@ -456,18 +462,15 @@ static void trackball_thread(void *a, void *b, void *c) {
 K_THREAD_DEFINE(orca_trackball, 1024, trackball_thread, NULL, NULL, NULL,
                 K_LOWEST_APPLICATION_THREAD_PRIO, 0, 0);
 
-/* ---- Diagnostics and settings over the Launcher raw HID interface ---- */
+/* ---- Diagnostics and settings for the settings page ---- */
 
-void raw_hid_send(uint8_t *data, uint8_t length);
-
-bool launcher_command_kb(uint8_t *data, uint8_t length) {
+bool orca_device_command(uint8_t *data, uint8_t length) {
     if (length < 32) {
         return false;
     }
 
     if (IN_RANGE(data[0], CONFIG_COMMAND_FIRST, CONFIG_COMMAND_LAST)) {
         orca_config_command(data);
-        raw_hid_send(data, length);
         return true;
     }
     void (*fill)(uint8_t *data) = data[0] == DIAG_COMMAND_TOUCH         ? orca_touch_diag
@@ -478,7 +481,6 @@ bool launcher_command_kb(uint8_t *data, uint8_t length) {
     if (fill) {
         memset(&data[1], 0, length - 1);
         fill(data);
-        raw_hid_send(data, length);
         return true;
     }
     if (data[0] != DIAG_COMMAND) {
@@ -497,6 +499,5 @@ bool launcher_command_kb(uint8_t *data, uint8_t length) {
     sys_put_le16(diag.last_dy, &data[11]);
     sys_put_le32(diag.samples, &data[13]);
     sys_put_le32(diag.send_errors, &data[17]);
-    raw_hid_send(data, length);
     return true;
 }

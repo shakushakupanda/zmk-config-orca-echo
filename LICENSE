@@ -14,6 +14,6 @@ PERFORMANCE OF THIS SOFTWARE.
 ----------------------------------------------------------------------------
 This license does not cover the parts taken from other projects:
 
-  config/, firmware/app/boards/     MIT               LICENSES/MIT-ZMK.txt
-  firmware/keychron-zmk.patch       GPL-2.0-or-later  LICENSES/GPL-2.0-or-later.txt
-                                    for app/src/launcher/, MIT for the rest
+  config/                      MIT   LICENSES/MIT-ZMK.txt
+  firmware/app/boards/         MIT   LICENSES/MIT-ZMK.txt
+  firmware/keychron-zmk.patch  MIT   LICENSES/MIT-ZMK.txt

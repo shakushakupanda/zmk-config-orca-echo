@@ -16,8 +16,8 @@
 #include <zmk/event_manager.h>
 #include <zmk/events/position_state_changed.h>
 #include <zmk/keymap.h>
-#include "../launcher/keycodes.h"
 
+#include "keycode.h"
 #include "orca_echo.h"
 
 #define COMMAND_READ 0xD4
@@ -53,8 +53,8 @@
         .layer_tap_flavor = 1,                                                                     \
         .layer_tap_term = 20,                                                                      \
         .quick_tap = 20,                                                                           \
-        .wheel_up = KC_AUDIO_VOL_UP,                                                               \
-        .wheel_down = KC_AUDIO_VOL_DOWN,                                                           \
+        .wheel_up = ORCA_CODE_VOLUME_UP,                                                             \
+        .wheel_down = ORCA_CODE_VOLUME_DOWN,                                                         \
         .scroll_layer_2 = 7,                                                                       \
     }
 
@@ -66,7 +66,6 @@ static uint8_t key_flavor[ORCA_KEYS];
 
 void behavior_hold_tap_tune(const char *behavior, int flavor, int tapping_term_ms, int quick_tap_ms,
                             int require_prior_idle_ms);
-void launcher_keycode_to_binding(uint8_t keycode, struct zmk_behavior_binding *binding);
 
 static bool config_valid(const struct orca_config *c) {
     return c->version == ORCA_CONFIG_VERSION && IN_RANGE(c->cpi_100, 2, 32) &&
@@ -152,6 +151,7 @@ static void load_handler(struct k_work *work) {
     config_apply(&defaults);
     if (!settings_subsys_init()) {
         settings_load_subtree("orca");
+        orca_keymap_load();
     }
 }
 static K_WORK_DELAYABLE_DEFINE(load_work, load_handler);
@@ -183,21 +183,20 @@ void orca_wheel_turn(int32_t notches) {
     const int32_t count = MIN(abs(notches), WHEEL_MAX_TAPS);
 
     switch (keycode) {
-    case KC_NO:
+    case ORCA_CODE_NONE:
         return;
-    case KC_MS_WH_UP:
-    case KC_MS_WH_DOWN:
-        orca_pointer_add_wheel(keycode == KC_MS_WH_UP ? count : -count);
+    case ORCA_CODE_WHEEL_UP:
+    case ORCA_CODE_WHEEL_DOWN:
+        orca_pointer_add_wheel(keycode == ORCA_CODE_WHEEL_UP ? count : -count);
         return;
-    case KC_MS_WH_LEFT:
-    case KC_MS_WH_RIGHT:
-        orca_pointer_add_pan(keycode == KC_MS_WH_RIGHT ? count : -count);
+    case ORCA_CODE_WHEEL_LEFT:
+    case ORCA_CODE_WHEEL_RIGHT:
+        orca_pointer_add_pan(keycode == ORCA_CODE_WHEEL_RIGHT ? count : -count);
         return;
     }
     struct zmk_behavior_binding binding = {0};
 
-    launcher_keycode_to_binding(keycode, &binding);
-    if (!binding.behavior_dev) {
+    if (!orca_code_to_binding(keycode, &binding)) {
         return;
     }
     for (int32_t i = 0; i < count; i++) {

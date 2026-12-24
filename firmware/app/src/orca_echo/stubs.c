@@ -30,3 +30,22 @@ hid_led_t keyboard_get_led_state(void) { return lock_state; }
 /* Flags that survive a reset. Only the RGB and display code reads them, and neither is built. */
 void aon_write_state(uint8_t state) {}
 void aon_clear_state(uint8_t state) {}
+
+/*
+ * src/launcher is not built (see settings_usb.c, keymap_store.c, keycode.c and mouse_keys.c).
+ * What follows is left for shared code that still asks for it.
+ */
+uint8_t macro_exec_start;
+uint8_t macro_exec_end;
+void dynamic_keymap_macro_send(uint8_t id) {}
+
+/* Settings over the 2.4 GHz link, which this USB-only build does not use. */
+void launcher_set_path(int path) {}
+void raw_hid_receive(uint8_t *data, uint8_t length) {}
+uint8_t get_report_rate(void) { return 1; }
+void set_ppt_report_rate(void) {}
+void set_usb_report_rate(void) {}
+
+/* The report format is chosen automatically, and the Mac/Win switch is not wired up. */
+void launcher_update_nkro(uint8_t nkro) {}
+bool dip_switch_update_user(uint8_t index, bool active) { return true; }

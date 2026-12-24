@@ -35,7 +35,7 @@ jobs:
       - name: Build
         run: ./build.sh
 
-      # The firmware mixes GPL code with prebuilt libraries, so it must not be handed to others.
+      # The firmware contains Realtek files whose terms for passing them on are unclear.
       # Artifacts of a public repository can be downloaded by anyone signed in to GitHub.
       - name: Upload firmware (private repositories only)
         if: github.event.repository.private

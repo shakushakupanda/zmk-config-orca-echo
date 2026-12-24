@@ -1,14 +1,23 @@
 Changes to https://github.com/Keychron/zmk, commit 7f8d16732a3782e237915bff30a1f67de09268b7.
-
-app/src/launcher/: GPL-2.0-or-later. launcher.c carries no notice upstream, but much of it
-matches quantum/via.c of QMK Firmware (Copyright 2019 Jason Williams (Wilba)).
-Everything else: MIT, Copyright (c) 2020 The ZMK Contributors.
+MIT License, Copyright (c) 2020 The ZMK Contributors.
 
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index 884b3d3..f68349f 100644
+index 884b3d3..e3f7898 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
-@@ -224,7 +224,9 @@ zephyr_code_relocate(FILES src/activity.c LOCATION ITCM)
+@@ -180,7 +180,10 @@ add_subdirectory_ifdef(CONFIG_SETTINGS src/settings/)
+ 
+ add_subdirectory(src/led/)
+ add_subdirectory_ifdef(CONFIG_RTK_DFU src/dfu/)
+-add_subdirectory_ifdef(CONFIG_ZMK_LAUNCHER src/launcher)
++# The Orca echo has its own code for the settings page in src/orca_echo.
++if (CONFIG_ZMK_LAUNCHER AND NOT CONFIG_SHIELD_ORCA_ECHO_RIGHT)
++  add_subdirectory(src/launcher)
++endif()
+ add_subdirectory_ifdef(CONFIG_LED_STRIP src/rgb)
+ target_sources_ifdef(CONFIG_LED_STRIP app PRIVATE src/behaviors/behavior_rgb_underglow.c)
+ 
+@@ -224,7 +227,9 @@ zephyr_code_relocate(FILES src/activity.c LOCATION ITCM)
  # sensors.c
  zephyr_code_relocate(FILES src/sensors.c LOCATION ITCM)
  # leds.c
@@ -19,7 +28,7 @@ index 884b3d3..f68349f 100644
  # rgb_matrix_drivers.c
  zephyr_code_relocate(FILES src/rgb/rgb_matrix_drivers.c LOCATION ITCM)
  # battery.c
-@@ -239,6 +241,21 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
+@@ -239,6 +244,25 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
  target_sources_ifdef(CONFIG_ZMK_SSD1306 app PRIVATE src/disp.c)
  target_sources(app PRIVATE src/gatt_disc.c)
  
@@ -29,12 +38,16 @@ index 884b3d3..f68349f 100644
 +  target_sources(app PRIVATE src/orca_echo/touchpad.c)
 +  target_sources(app PRIVATE src/orca_echo/link.c)
 +  target_sources(app PRIVATE src/orca_echo/config.c)
-+  # Four hex digits that change with the default keymap; used by src/launcher/launcher.c.
++  target_sources(app PRIVATE src/orca_echo/keycode.c)
++  target_sources(app PRIVATE src/orca_echo/keymap_store.c)
++  target_sources(app PRIVATE src/orca_echo/mouse_keys.c)
++  target_sources(app PRIVATE src/orca_echo/settings_usb.c)
++  # Four hex digits that change with the default keymap; used by src/orca_echo/keymap_store.c.
 +  set(ORCA_KEYMAP ${CMAKE_CURRENT_SOURCE_DIR}/boards/shields/orca_echo_right/orca_echo_right.keymap)
 +  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ORCA_KEYMAP})
 +  file(SHA256 ${ORCA_KEYMAP} ORCA_KEYMAP_HASH)
 +  string(SUBSTRING ${ORCA_KEYMAP_HASH} 0 4 ORCA_KEYMAP_HASH)
-+  set_source_files_properties(src/launcher/launcher.c PROPERTIES
++  set_source_files_properties(src/orca_echo/keymap_store.c PROPERTIES
 +    COMPILE_DEFINITIONS ORCA_ECHO_KEYMAP_REV=0x${ORCA_KEYMAP_HASH})
 +endif()
 +
@@ -200,116 +213,6 @@ index eaa298f..0fee85d 100644
      undecided_hold_tap = hold_tap;
  
      if (is_quick_tap(hold_tap)) {
-diff --git a/app/src/launcher/launcher.c b/app/src/launcher/launcher.c
-index c56aec8..a11298a 100644
---- a/app/src/launcher/launcher.c
-+++ b/app/src/launcher/launcher.c
-@@ -782,11 +782,18 @@ void raw_hid_send(uint8_t *data, uint8_t length) {
-         break;
-     }
- }
-+/* The keyboard keeps its keymap in flash. ORCA_ECHO_KEYMAP_REV comes from the checksum of the
-+ * keymap file (see CMakeLists.txt), so a build with another default keymap starts from that
-+ * default, and any other build leaves the user's keymap alone. */
- bool launcher_eeprom_is_valid(void) {
-     char *p = ZMK_BUILDDATE; // e.g. "2024-04-05"
-     uint8_t magic0 = ((p[2] & 0x0F) << 4) | (p[3] & 0x0F);
-     uint8_t magic1 = ((p[5] & 0x0F) << 4) | (p[6] & 0x0F);
-     uint8_t magic2 = ((p[8] & 0x0F) << 4) | (p[9] & 0x0F);
-+#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
-+    magic1 ^= ORCA_ECHO_KEYMAP_REV >> 8;
-+    magic2 ^= ORCA_ECHO_KEYMAP_REV & 0xFF;
-+#endif
- 
-     return (eeprom_read_byte(LAUNCHER_EEPROM_MAGIC_ADDR + 0) == magic0 &&
-             eeprom_read_byte(LAUNCHER_EEPROM_MAGIC_ADDR + 1) == magic1 &&
-@@ -800,6 +807,10 @@ void launcher_eeprom_set_valid(bool valid) {
-     uint8_t magic0 = ((p[2] & 0x0F) << 4) | (p[3] & 0x0F);
-     uint8_t magic1 = ((p[5] & 0x0F) << 4) | (p[6] & 0x0F);
-     uint8_t magic2 = ((p[8] & 0x0F) << 4) | (p[9] & 0x0F);
-+#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
-+    magic1 ^= ORCA_ECHO_KEYMAP_REV >> 8;
-+    magic2 ^= ORCA_ECHO_KEYMAP_REV & 0xFF;
-+#endif
- 
-     eeprom_update_byte(LAUNCHER_EEPROM_MAGIC_ADDR + 0, valid ? magic0 : 0xFF);
-     eeprom_update_byte(LAUNCHER_EEPROM_MAGIC_ADDR + 1, valid ? magic1 : 0xFF);
-diff --git a/app/src/launcher/map_keycode.c b/app/src/launcher/map_keycode.c
-index c130222..cdb4b70 100644
---- a/app/src/launcher/map_keycode.c
-+++ b/app/src/launcher/map_keycode.c
-@@ -296,6 +296,11 @@ void set_zmk_keymap(uint8_t layer, uint8_t row, uint8_t column, uint16_t keycode
-         binding.behavior_dev = "layer_tap";
-         binding.param1 = (keycode >> 8) & 0x0f;
-         binding.param2 = keycode & 0xff;
-+#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
-+        if (binding.param2 >= KC_MS_BTN1 && binding.param2 <= KC_MS_BTN8) {
-+            binding.behavior_dev = "layer_tap_mouse";
-+        }
-+#endif
-         break;
- 
-     case QK_TO ... QK_TO_MAX:;
-@@ -346,6 +351,11 @@ void set_zmk_keymap(uint8_t layer, uint8_t row, uint8_t column, uint16_t keycode
-         binding.behavior_dev = "mod_tap"; //"&mt";
-         binding.param1 = mod_to_zmk_kc(QK_MODS_GET_MODS(keycode));
-         binding.param2 = QK_MODS_GET_BASIC_KEYCODE(keycode);
-+#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
-+        if (binding.param2 >= KC_MS_BTN1 && binding.param2 <= KC_MS_BTN8) {
-+            binding.behavior_dev = "mod_tap_mouse";
-+        }
-+#endif
-         break;
-     case QK_MACRO ... QK_MACRO_MAX:
-         binding.behavior_dev = "zm_ma";
-@@ -764,15 +774,19 @@ void generate_launcher_keymaps(void) {
- 
-                     } else if (memcmp(behavior_dev, "layer_tap", 9) == 0) { //&lt
- 
--                        uint8_t layer = binding->param1 & 0x0f;
-+                        uint8_t target = binding->param1 & 0x0f;
-                         uint8_t keycode = binding->param2 & 0xff;
-                         gen_launcher_keymaps[layer][row][column] =
--                            QK_LAYER_TAP | (layer << 8) | (keycode);
-+                            QK_LAYER_TAP | (target << 8) | (keycode);
- 
-                     } else if (memcmp(behavior_dev, "mod_tap", 7) == 0) { //&mt
- 
-                         uint8_t mod = binding->param1;
-                         uint32_t keycode = binding->param2;
-+                        /* A plain key from a keymap file carries the keyboard usage page. */
-+                        if (keycode >> 16 == HID_USAGE_KEY) {
-+                            keycode &= 0xffff;
-+                        }
-                         LOG_DBG("mod_tap,mod:%d,keycode:%x", mod, keycode);
-                         if (mod == RSFT && keycode == RET) {
-                             gen_launcher_keymaps[layer][row][column] = SC_SENT;
-@@ -803,8 +817,8 @@ void generate_launcher_keymaps(void) {
- 
-                     } else if (memcmp(behavior_dev, "sticky_layer", 12) == 0) { //&sl
- 
--                        uint8_t layer = binding->param1 & 0x1f;
--                        gen_launcher_keymaps[layer][row][column] = QK_ONE_SHOT_LAYER | (layer);
-+                        uint8_t target = binding->param1 & 0x1f;
-+                        gen_launcher_keymaps[layer][row][column] = QK_ONE_SHOT_LAYER | (target);
- 
-                     } else if (memcmp(behavior_dev, "sticky_key", 10) == 0) { //&sk
- 
-@@ -918,12 +932,12 @@ void generate_launcher_keymaps(void) {
-                         }
- 
-                     } else if (memcmp(behavior_dev, "layer_mod", 2) == 0) {
--                        uint16_t layer = binding->param1 & 0x0f;
-+                        uint16_t target = binding->param1 & 0x0f;
-                         uint8_t mod = binding->param2 & 0xff;
-                         if (mod >= HID_USAGE_KEY_KEYBOARD_LEFTCONTROL &&
-                             mod <= HID_USAGE_KEY_KEYBOARD_RIGHT_GUI)
-                             gen_launcher_keymaps[layer][row][column] =
--                                QK_LAYER_MOD | (layer << 5) | mod_keycode_to_launcher(mod);
-+                                QK_LAYER_MOD | (target << 5) | mod_keycode_to_launcher(mod);
-                         else
-                             gen_launcher_keymaps[layer][row][column] = KC_NO;
-                     } else if (memcmp(behavior_dev, "rgb_ug", 6) == 0) {
 diff --git a/app/src/led/CMakeLists.txt b/app/src/led/CMakeLists.txt
 index c393258..d29599c 100644
 --- a/app/src/led/CMakeLists.txt
@@ -324,6 +227,26 @@ index c393258..d29599c 100644
 +  target_sources(app PRIVATE leds.c)
 +endif()
  target_sources_ifdef(CONFIG_ENABLE_GPIO_LED app PRIVATE gpio_leds.c)
+diff --git a/app/src/ppt/keyboard_ppt_app.c b/app/src/ppt/keyboard_ppt_app.c
+index 890e048..af052aa 100644
+--- a/app/src/ppt/keyboard_ppt_app.c
++++ b/app/src/ppt/keyboard_ppt_app.c
+@@ -23,7 +23,15 @@
+ #include <zmk/hid_indicators.h>
+ #endif // IS_ENABLED(CONFIG_ZMK_HID_INDICATORS)
+ #include <zmk/battery.h>
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++/* This keyboard does not use src/launcher. */
++#define LAUNCHER_PATH_PPT 0
++#define kc_get_default_layer 0xa3
++void launcher_set_path(int path);
++void raw_hid_receive(uint8_t *data, uint8_t length);
++#else
+ #include "../launcher/launcher.h"
++#endif
+ 
+ LOG_MODULE_DECLARE(zmk, 4); // CONFIG_ZMK_LOG_LEVEL);
+ // #undef DBG_DIRECT
 diff --git a/app/src/usb.c b/app/src/usb.c
 index 30634f8..2fcce67 100644
 --- a/app/src/usb.c

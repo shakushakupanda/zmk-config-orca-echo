@@ -211,7 +211,7 @@
         layer_4 { /* MOUSE_W */
             bindings = <
             &kp ESCAPE         &kp LC(Z)          &kp UP_ARROW       &kp LC(Y)          &kp LC(V)          &trans             &trans             &trans             &trans             &kp CARET          &kp AMPERSAND      &mkp MS_M          &kp LEFT_PARENTHESIS &kp RIGHT_PARENTHESIS
-            &kp TAB            &kp LEFT_ARROW     &kp LG(LS(S))      &kp RIGHT_ARROW    &kp ASTERISK       &trans             &none              &none              &kp UNDERSCORE     &kp EXCLAMATION    &mkp MS_L          &mo 6              &mkp MS_R          &kp LA(GRAVE)
+            &kp TAB            &kp LEFT_ARROW     &kp LG(LS(S))      &kp RIGHT_ARROW    &kp ASTERISK       &trans             &none              &none              &kp UNDERSCORE     &kp EXCLAMATION    &mkp MS_L          &mo 6              &layer_tap_mouse 6 MS_R &kp LA(GRAVE)
             &mt LEFT_SHIFT KP_NUMBER_0 &kp LC(Y)          &kp DOWN_ARROW     &kp END            &kp HOME           &kp EQUAL          &trans             &trans             &trans             &kp LEFT_BRACKET   &kp RIGHT_BRACKET  &kp LEFT_BRACE     &kp RIGHT_BRACE    &kp LC(SPACE)
             &kp LCTRL          &trans             &trans             &trans             &trans             &trans             &none              &none              &none              &kp ENTER          &kp BACKSPACE      &trans             &trans             &kp PIPE
             &none &none &none &none &none &none &none   &none &none &trans &trans &none
@@ -220,7 +220,7 @@
         layer_5 { /* MOUSE_M */
             bindings = <
             &kp ESCAPE         &kp LG(Z)          &kp UP_ARROW       &kp LG(LS(Z))      &kp LG(V)          &trans             &trans             &trans             &trans             &kp CARET          &kp AMPERSAND      &mkp MS_M          &kp LEFT_PARENTHESIS &kp RIGHT_PARENTHESIS
-            &kp TAB            &kp LEFT_ARROW     &kp LG(LC(LS(NUMBER_4))) &kp RIGHT_ARROW    &kp LG(A)          &trans             &none              &none              &kp UNDERSCORE     &kp EXCLAMATION    &mkp MS_L          &mo 7              &mkp MS_R          &kp LC(SPACE)
+            &kp TAB            &kp LEFT_ARROW     &kp LG(LC(LS(NUMBER_4))) &kp RIGHT_ARROW    &kp LG(A)          &trans             &none              &none              &kp UNDERSCORE     &kp EXCLAMATION    &mkp MS_L          &mo 7              &layer_tap_mouse 7 MS_R &kp LC(SPACE)
             &mt LEFT_SHIFT KP_NUMBER_0 &kp LG(LC(Z))      &kp DOWN_ARROW     &kp LG(RIGHT)      &kp LG(LEFT)       &kp EQUAL          &trans             &trans             &trans             &kp LEFT_BRACKET   &kp RIGHT_BRACKET  &kp LEFT_BRACE     &kp RIGHT_BRACE    &kp LC(SPACE)
             &kp LCTRL          &trans             &trans             &trans             &trans             &trans             &none              &none              &none              &kp ENTER          &kp BACKSPACE      &trans             &trans             &kp PIPE
             &none &none &none &none &none &none &none   &none &none &trans &trans &none

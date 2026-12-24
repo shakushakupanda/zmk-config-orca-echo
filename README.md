@@ -80,12 +80,12 @@ Keychron、Zephyr、Realtek のコードは含めず、ビルド時に固定し�
 | 対象 | ライセンス |
 |---|---|
 | このリポジトリで新しく書いたもの | [0BSD](LICENSE)（表示なしで自由に使えます） |
-| `config/`、`firmware/app/boards/` | [MIT](LICENSES/MIT-ZMK.txt)（ZMK 由来） |
-| `firmware/keychron-zmk.patch` のうち `app/src/launcher/` | [GPL-2.0-or-later](LICENSES/GPL-2.0-or-later.txt)（QMK 由来） |
-| 同じパッチのそれ以外 | [MIT](LICENSES/MIT-ZMK.txt)（ZMK 由来） |
+| `config/`、`firmware/app/boards/`、`firmware/keychron-zmk.patch` | [MIT](LICENSES/MIT-ZMK.txt)（ZMK 由来） |
 
 **ビルドしたファーム（`.bin`）を他の人に渡したり、公開したりしないでください。** 自分用にビルドして使うためのものです。
 
-ファームには GPL のコードと、ソースが公開されていない Realtek のライブラリが一緒に入ります。GPL は、バイナリを渡すときに全体のソースを提供することを求めているため、条件を満たせません。ほかにも、Realtek の「All rights reserved」とだけ書かれ、再配布の条件が分からないファイルが Keychron のソースに含まれています。
+ファームには、ビルドのときに Keychron の公開リポジトリから取得する Realtek のファイルが入ります。その中に、再配布の条件がはっきりしないもの（ソースのないライブラリと、「All rights reserved」とだけ書かれたファイル）があるためです。
+
+Keychron のソースにある QMK 由来の部分（GPL、`app/src/launcher`）は使っていません。設定画面との通信、キーマップの保存、マウスキーは、このリポジトリの `firmware/app/src/orca_echo` にある別のコードで動きます。
 
 Keychron、QMK、ZMK、Realtek とは関係のない、個人のプロジェクトです。

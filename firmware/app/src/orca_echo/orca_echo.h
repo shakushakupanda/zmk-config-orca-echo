@@ -53,6 +53,16 @@ void orca_config_command(uint8_t *data);
 void orca_trackball_config_changed(void);
 void orca_link_config_changed(void);
 
+/* Load the keys changed on the settings page. The settings system must be ready. */
+void orca_keymap_load(void);
+
+/* Handle a 32-byte request in place; false if the command is not known or not valid. */
+bool orca_keymap_command(uint8_t *data, uint8_t length);
+bool orca_device_command(uint8_t *data, uint8_t length);
+
+/* Queue pointer motion. */
+void orca_pointer_move(int32_t x, int32_t y);
+
 /* Queue wheel notches; sent together with any pending pointer motion. */
 void orca_pointer_add_wheel(int32_t notches);
 void orca_pointer_add_pan(int32_t notches);
