@@ -18,6 +18,7 @@
  *   52A0-52BF   modifiers for the next key only
  *   7700-770F   play a macro (macros.c)
  *   7D00-7D3F   one key for Windows and another for a Mac (os_keys.c)
+ *   7D40        precise mode while held (motion.c)
  *   7E00-7E02   Bluetooth slot: use when tapped, pair when held for 3 seconds
  *   7E04        2.4 GHz receiver: the same
  *   7F00-7F1F   a binding of the keymap file that has no number of its own
@@ -42,6 +43,8 @@
 #define ORCA_CODE_MACRO 0x7700
 #define ORCA_CODE_OS_KEY 0x7D00
 #define ORCA_OS_KEY_BEHAVIOR "orca_os_key"
+#define ORCA_CODE_PRECISE 0x7D40
+#define ORCA_PRECISE_BEHAVIOR "orca_precise"
 #define ORCA_CODE_BLUETOOTH 0x7E00
 #define ORCA_CODE_RADIO 0x7E04
 #define ORCA_CODE_FILE_ONLY 0x7F00

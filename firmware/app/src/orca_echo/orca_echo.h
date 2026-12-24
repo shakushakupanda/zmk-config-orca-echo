@@ -67,6 +67,28 @@ struct orca_config {
 
 extern struct orca_config orca_config;
 
+/* More settings, as there is no room left in the reply that carries the ones above. */
+#define ORCA_MOTION_VERSION 1
+struct orca_motion {
+    uint8_t version;
+    uint8_t precise_speed;   /* 5..100 % of the usual speed */
+    uint8_t precise_layer;   /* 0 = none */
+    uint8_t precise_layer_2;
+    uint8_t scroll_smooth;   /* 0 or 1 */
+    uint8_t scroll_glide;    /* 0 none .. 3 long */
+} __packed;
+
+extern struct orca_motion orca_motion;
+void orca_motion_load(void);
+bool orca_motion_command(uint8_t *data, uint8_t length);
+
+/* How much of the ball's motion reaches the cursor. */
+int32_t orca_pointer_percent(void);
+
+/* Scroll by motion of the ball; and end what is left of it. */
+void orca_ball_scroll(int32_t x, int32_t y);
+void orca_ball_scroll_stop(void);
+
 /* Raw HID commands D4 (read), D5 (write) and D6 (defaults) for the settings, D7 for pressed
  * keys and active layers, D8 (read) and D9 (write) for the hold-tap flavor of single keys. */
 void orca_config_command(uint8_t *data);

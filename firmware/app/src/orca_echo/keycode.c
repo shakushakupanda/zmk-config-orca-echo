@@ -69,11 +69,12 @@ static const struct {
 static const struct {
     uint16_t code;
     char *behavior;
-} wireless_keys[] = {
+} plain_actions[] = {
     {ORCA_CODE_BLUETOOTH, "bt_pair_0"},
     {ORCA_CODE_BLUETOOTH + 1, "bt_pair_1"},
     {ORCA_CODE_BLUETOOTH + 2, "bt_pair_2"},
     {ORCA_CODE_RADIO, "ppt_pair_0"},
+    {ORCA_CODE_PRECISE, ORCA_PRECISE_BEHAVIOR},
 };
 #define NEXT_KEY_MODS 0x52A0
 #define FIELD_5_BITS 0x1F
@@ -212,9 +213,9 @@ static bool convert(uint16_t code, struct zmk_behavior_binding *b) {
         b->param1 = mods_to_usage(low);
         return b->param1 != 0;
     }
-    for (int i = 0; i < ARRAY_SIZE(wireless_keys); i++) {
-        if (code == wireless_keys[i].code) {
-            b->behavior_dev = wireless_keys[i].behavior;
+    for (int i = 0; i < ARRAY_SIZE(plain_actions); i++) {
+        if (code == plain_actions[i].code) {
+            b->behavior_dev = plain_actions[i].behavior;
             return true;
         }
     }
@@ -280,9 +281,9 @@ int orca_binding_to_code(const struct zmk_behavior_binding *b) {
 
         return mods >= 0 ? NEXT_KEY_MODS | mods : -1;
     }
-    for (int i = 0; i < ARRAY_SIZE(wireless_keys); i++) {
-        if (!strcmp(name, wireless_keys[i].behavior)) {
-            return wireless_keys[i].code;
+    for (int i = 0; i < ARRAY_SIZE(plain_actions); i++) {
+        if (!strcmp(name, plain_actions[i].behavior)) {
+            return plain_actions[i].code;
         }
     }
     if (!strcmp(name, "zm_ma")) {

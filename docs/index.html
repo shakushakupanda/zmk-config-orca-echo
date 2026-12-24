@@ -109,8 +109,9 @@ input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
 .sw::after{content:"";position:absolute;left:3px;top:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .12s}
 .sw:checked{background:var(--accent)}.sw:checked::after{left:20px}
 select,input[type=text]{background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
-.ballpane{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);gap:18px}
-.ballpane .two{grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}
+.ballpane{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:16px}
+.ballpane .set{padding:6px 11px;gap:1px 10px}.ballpane .set .note{line-height:1.35}.ballpane .set h3{font-size:13.5px}.ballpane select{max-width:112px;padding:3px 6px}
+.ballpane .two{grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:7px}
 .ballpane h3:first-child{margin-top:0!important}
 .trace{display:block;width:100%;aspect-ratio:400/270;background:var(--bg);border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
 .trace path{fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
@@ -163,7 +164,7 @@ main{display:flex;flex-direction:column;padding:4px 18px 14px;min-height:0}
 }
 @media(min-width:901px) and (min-height:600px) and (max-height:830px){.layer{padding:4px 9px;margin-bottom:0}aside .foot{gap:6px;margin-top:6px;padding-top:9px}aside .foot button{padding:3px 12px}}
 @media(min-width:901px) and (max-width:1360px){#app{grid-template-columns:184px minmax(0,1fr)}.edit{grid-template-columns:172px minmax(0,1fr);gap:14px}main{padding-left:12px!important;padding-right:12px!important}.tabs button{padding:8px 10px}}
-@media(min-width:901px) and (max-height:730px){.ballpane{grid-template-columns:minmax(0,330px) minmax(0,1fr)}.ballpane .note{line-height:1.35}h3{font-size:13px}.kb button{height:28px}.kb>div{margin-bottom:3px}.pane{padding:9px 14px}.set{padding:6px 12px}.radios button{padding:5px 11px}.radios .note{line-height:1.3}}
+@media(min-width:901px) and (max-height:730px){.ballpane{grid-template-columns:minmax(0,290px) minmax(0,1fr)}.ballpane .note{line-height:1.35}h3{font-size:13px}.kb button{height:28px}.kb>div{margin-bottom:3px}.pane{padding:9px 14px}.set{padding:6px 12px}.radios button{padding:5px 11px}.radios .note{line-height:1.3}}
 @media(max-width:900px){.ballpane{grid-template-columns:minmax(0,1fr)}.top{flex-wrap:wrap}.mods{margin-left:0}#app{grid-template-columns:minmax(0,1fr)}aside{border-right:0;border-bottom:1px solid var(--line);padding:10px}aside h2,aside .foot{display:none}#layers{display:flex;overflow-x:auto}.layer{width:auto;flex:none}.edit{grid-template-columns:minmax(0,1fr)}.edit .slots{display:flex;gap:8px}main{padding:12px}.two{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){.sw::after{transition:none}}
 </style>
@@ -320,6 +321,7 @@ function parse(code) {
   if (code >= MACRO && code < MACRO + 32) return {kind: "macro", macro: code - MACRO, hold: 0};
   if (osKeys && code >= OS_KEY && code < OS_KEY + osKeys.length) return {kind: "os", os: code - OS_KEY, hold: 0};
   if (wirelessName(code)) return {kind: "wireless", hold: 0};
+  if (code === PRECISE) return {kind: "precise", hold: 0};
   const layerKind = LAYER_KINDS.find(([base]) => code >= base && code < base + 32);
   return layerKind ? {kind: "layer", layer: code & 31, layerKind, hold: 0} : {kind: "other", hold: 0};
 }
@@ -331,6 +333,7 @@ function tapName(p, code) {
   if (p.kind === "macro") return macroName(p.macro);
   if (p.kind === "wireless") return wirelessName(code);
   if (p.kind === "os") return osKeyName(p.os);
+  if (p.kind === "precise") return "精密モード";
   if (p.kind === "other") return "0x" + code.toString(16);
   if ((p.mods & 15) === 2 && pair(p.tap)?.[1]) return pair(p.tap)[1];
   return (p.mods ? modNames(p.mods) + "+" : "") + keyName(p.tap);
@@ -401,9 +404,10 @@ const F = {cpi: 1, angle: 2, speedR: 3, speedL: 4, flags: 5, scrollLayer: 6, scr
 const SIZE = {2: 19, 3: 21, 4: 25, 5: 29};                  // settings bytes by version
 const MONA2 = ["WIN", "MAC", "NUM_W", "NUM_M", "MOUSE_W", "MOUSE_M", "SCRL_W", "SCRL_M", "FN_W", "FN_M", "BLE_W", "BLE_M"];
 let layers = [], names = [], layer = 0, selected = null, slot = "tap", tab = "key", group = "keyboard", mods = 0;
-let layerBase = null, clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
+let motion = null, layerBase = null, clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
 /* Combos: {keys, code, layers, timeout, idle, slow}; macros: lists of [kind, value]. null: the firmware has none. */
 let combos = null, comboAt = null, macros = null, macroAt = 0, macroNames = [], stepKind = 0, stepsMax = 0;
+const PRECISE = 0x7d40;
 const WIRELESS = [[0x7e00, "Bluetooth 1"], [0x7e01, "Bluetooth 2"], [0x7e02, "Bluetooth 3"], [0x7e04, "2.4GHz"]], wirelessName = c => WIRELESS.find(([w]) => w === c)?.[1];
 const MACRO = 0x7700, macroName = i => macroNames[i] || "マクロ" + (i + 1);
 const paired = () => layers.length === MONA2.length;   // even layers sit on WIN, odd ones on MAC
@@ -462,8 +466,37 @@ async function load() {
   clickHold = !!config && !!(r[31] & 1);
   flavors = Array(KEYS).fill(0);
   if (config) for (const from of [0, 28]) { const f = await request([0xd8, from]); for (let i = 0; i < 28; i++) flavors[from + i] = f[4 + i]; }
-  await loadOsKeys(); await loadCombos(); await loadMacros();
+  await loadMotion(); await loadOsKeys(); await loadCombos(); await loadMacros();
   render();
+}
+const M = {speed: 1, layer: 2, layer2: 3, smooth: 4, glide: 5}, MOTION_SIZE = 6;          // struct orca_motion; null: the firmware has none
+async function loadMotion() { const r = await request([0xe4]); motion = r[0] === 0xe4 && r[2] === 1 ? r.slice(2, 2 + MOTION_SIZE) : null; }
+let motionTimer = 0;
+async function sendMotion(values) {
+  const r = await request([0xe5, 0, ...values]); motion = r.slice(2, 2 + MOTION_SIZE);
+  if (r[1] !== 1) { render(); throw new Error("この設定は受け付けられませんでした。元の値に戻しました。"); }
+}
+function saveMotion() { clearTimeout(motionTimer); motionTimer = setTimeout(guard(async () => { await sendMotion(motion); say("設定を保存しました"); }), 150); }
+function motionLayer(name, note, at) {
+  const s = el("select", {}, new Option("使わない", 0), ...range(1, layers.length - 1).map(l => new Option(layerName(l), l))); s.value = motion[at];
+  s.onchange = () => { motion[at] = +s.value; saveMotion(); };
+  return setting(name, note, s);
+}
+function motionSpeed() {
+  const out = el("output"), i = el("input", {type: "range", min: 5, max: 100, step: 5}); i.value = motion[M.speed];
+  const show = () => { out.textContent = i.value + " %"; }; show();
+  i.oninput = () => { show(); motion[M.speed] = +i.value; saveMotion(); };
+  return setting("精密モードの速さ", "普段の速さに対する割合です。", i, out);
+}
+function motionSmooth() {
+  const i = el("input", {type: "checkbox", className: "sw", checked: !!motion[M.smooth]});
+  i.onchange = () => { motion[M.smooth] = +i.checked; saveMotion(); };
+  return setting("なめらかにする", "動きを細かくならして送ります。", i);
+}
+function motionGlide() {
+  const s = el("select", {}, ...["なし", "短い", "普通", "長い"].map((n, i) => new Option(n, i))); s.value = motion[M.glide];
+  s.onchange = () => { motion[M.glide] = +s.value; saveMotion(); };
+  return setting("余韻（慣性）", "「なめらか」のとき、速く転がすと少し流れ続けます。キーか逆回しで止まります。", s);
 }
 function setState(kind, text) { $("state").className = "state " + kind; $("state").lastElementChild.textContent = text; }
 async function refreshState() {
@@ -543,7 +576,7 @@ function renderBoard() {
     const base = paired() && layer % 2 && layer > 1 && layers[1][p] !== 1 ? 1 : 0;       // what a see-through key falls back to
     const shown = own.kind === "through" ? parse(layers[base][p]) : own, shownCode = own.kind === "through" ? layers[base][p] : code;
     const text = shown.kind === "none" ? "" : shown.kind === "through" ? "▽" : tapName(shown, shownCode);
-    const below = shown.hold ? holdName(shown.hold) : shown.kind === "layer" ? shown.layerKind[2] : shown.kind === "wireless" ? "3秒でペア" : shown.kind === "os" ? "OS別" : pad ? "タップ" : "";
+    const below = shown.hold ? holdName(shown.hold) : shown.kind === "layer" ? shown.layerKind[2] : shown.kind === "wireless" ? "3秒でペア" : shown.kind === "os" ? "OS別" : shown.kind === "precise" ? "押す間" : pad ? "タップ" : "";
     const inCombo = tab === "combo" && comboAt !== null;
     const b = button("", () => { if (inCombo) return toggleComboKey(p); selected = p; tab = "key"; const now = parse(layers[layer][p]); mods = now.mods || 0; slot = "tap"; layerBase = null; group = groupOf(now); render(); }, inCombo ? combos[comboAt].keys.includes(p) : tab !== "combo" && tab !== "macro" && p === selected, "cap");
     b.append(el("b", {textContent: CAP_TEXT[text] || text})); if (below) b.append(el("span", {className: "h", textContent: below}));
@@ -572,6 +605,7 @@ function holdNote(now) {
   if (now.kind === "through") return "このキーは「下のレイヤーと同じ」です。長押しを付けるには、先に短く押したときのキー（右クリックなど）を選んでください。";
   if (now.kind === "none") return "長押しを付けるには、先に短く押したときのキーを選んでください。";
   if (now.kind === "macro") return "マクロのキーには、長押しを付けられません。";
+  if (now.kind === "precise") return "押している間、カーソルがゆっくりになります。速さは「トラックボール」タブで変えられます。";
   if (now.kind === "os") return "OS別のショートカットには、長押しを付けられません。";
   if (now.kind === "wireless") return "短く押すと、その相手に切り替えます。3秒押し続けると、新しい相手とペアリングします。Bluetoothのキーはスライドスイッチが「BT」、2.4GHzのキーは「2.4G」のときだけ効きます。";
   if (now.kind !== "key") return now.kind === "other" ? "この割り当てには、長押しを付けられません。" : now.layerKind[0] === 0x5220 && now.layer < 16 && clickHold ? "押している間だけの専用キーです。短く押したときの動きも付けるなら、下から選んでください。" : "レイヤーのキーには、長押しを付けられません。";
@@ -595,6 +629,7 @@ const LISTS = {mouse: [0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd9, 0xda, 0xdb, 0xdc], me
 function groupOf(p) {
   if (p.kind === "layer") return "layer";
   if (p.kind === "none") return "off";
+  if (p.kind === "precise") return "mouse";
   if (p.kind === "macro" || p.kind === "wireless" || p.kind === "os") return p.kind;
   if (p.kind === "key") for (const g of Object.keys(LISTS)) if (LISTS[g].includes(p.tap)) return g;
   return "keyboard";
@@ -676,6 +711,7 @@ function tapChoices(code, now) {
   else {
     out.push(list(LISTS[group].map(c => pick(now.hold && mayHold(c) ? now.hold | c : c, keyName(c)))));       // keep an existing hold action
     const scroll = scrollLayer();
+    if (group === "mouse" && motion && !isPad() && !target()?.single) out.push(el("div", {className: "row", style: "margin-top:12px"}, pick(PRECISE, "精密モード（押している間、カーソルがゆっくり）")));
     if (group === "mouse" && scroll && !isPad() && tab !== "macro") out.push(
       clickHold ? el("div", {className: "row", style: "margin-top:12px"}, el("span", {className: "lab", style: "width:auto", textContent: "長押しでボールがスクロール"}), ...[0xd1, 0xd2, 0xd3].map(c => pick(0x4000 | scroll << 8 | c, "短押しで" + keyName(c)))) : null,
       el("div", {className: "row"}, pick(0x5220 | scroll, "スクロール専用キー（短押しは何もしない）")));
@@ -896,10 +932,10 @@ function tracePanel() {
 }
 function renderBall() {
   $("ball").replaceChildren(el("div", {className: "ballpane"}, tracePanel(), el("div", {}, heading("カーソル"),
-    two(slider("カーソルの速さ", "大きいほど速く動きます。", "cpi", 2, 32, v => v * 100 + " DPI")),
+    two(slider("カーソルの速さ", "大きいほど速く動きます。", "cpi", 2, 32, v => v * 100 + " DPI"), ...(motion ? [motionSpeed(), motionLayer("精密モードのレイヤー", "この間、カーソルがゆっくりになります。", M.layer), motionLayer("精密モードのレイヤー（2つ目）", "キーに割り当てることもできます（マウスの中）。", M.layer2)] : [])),
     heading("ボールでスクロール"),
     two(layerSelect("スクロールにするレイヤー", "このレイヤーの間だけ、ボールがスクロールになります。", "scrollLayer", "mouseLayer"), config.length > 19 ? layerSelect("スクロールにするレイヤー（2つ目）", "WIN用とMAC用のように、2枚で使うときに選びます。", "scrollLayer2", "mouseLayer") : null,
-      slider("1段に必要な移動量", "小さいほど速くスクロールします。", "scrollStep", 4, 200, String), toggle("スクロールを逆向きにする", "", 16)),
+      slider("1段に必要な移動量", "小さいほど速くスクロールします。", "scrollStep", 4, 200, String), toggle("スクロールを逆向きにする", "", 16), ...(motion ? [motionSmooth(), motionGlide()] : [])),
     heading("自動マウスレイヤー"),
     two(layerSelect("自動で入るレイヤー", "ボールを動かすと入り、止めると戻ります。クリックを置いたレイヤーを選びます。", "mouseLayer", "scrollLayer", "scrollLayer2"),
       slider("戻るまでの時間", "ボールを止めてから、元のレイヤーに戻るまでの時間です。", "timeout", 2, 100, v => (v * .05).toFixed(2) + " 秒"),
@@ -1124,10 +1160,11 @@ $("reset").onclick = guard(async () => {
 $("resetSettings").onclick = guard(async () => {
   if (!config) throw new Error(NEED);
   if (!await ask("ボール、パッド、ホイール、長押しの判定、接続先と充電の設定を初期値に戻します。キーマップは変わりません。", "初期値に戻す")) return;
+  if (motion) motion = (await request([0xe6])).slice(2, 2 + MOTION_SIZE);
   config = (await request([0xd6])).slice(2, 2 + config.length); render(); say("初期値に戻しました");
 });
 $("export").onclick = () => {
-  const data = {keyboard: "orca-echo", format: 2, names: layers.map((_, l) => layerName(l)), layers, pointer: config && [...config], flavors: config && flavors, osKeys, combos, macros, macroNames};
+  const data = {keyboard: "orca-echo", format: 2, names: layers.map((_, l) => layerName(l)), layers, pointer: config && [...config], flavors: config && flavors, motion: motion && [...motion], osKeys, combos, macros, macroNames};
   const a = el("a", {href: URL.createObjectURL(new Blob([JSON.stringify(data)], {type: "application/json"})), download: "orca_echo_keymap.json"}); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 $("import").onclick = () => { $("file").value = ""; $("file").click(); };
@@ -1143,6 +1180,7 @@ $("file").onchange = guard(async () => {
     const next = config.slice(); next.set(data.pointer); next[0] = config[0]; config = next; await sendConfig(next);
   }
   if (config && bytes(data.flavors, KEYS, 4)) for (let p = 0; p < KEYS; p++) if (data.flavors[p] !== flavors[p]) { await request([0xd9, p, data.flavors[p]]); flavors[p] = data.flavors[p]; }
+  if (motion && bytes(data.motion, MOTION_SIZE, 255)) await sendMotion([motion[0], ...data.motion.slice(1)]);
   if (osKeys && Array.isArray(data.osKeys) && data.osKeys.length === osKeys.length && data.osKeys.every(t => bytes(t, 2, 0x1fff))) for (let i = 0; i < osKeys.length; i++) if (osKeys[i].join() !== data.osKeys[i].join()) await writeOsKey(i, data.osKeys[i]);
   if (combos && Array.isArray(data.combos) && data.combos.length === combos.length && data.combos.every(c => c && Array.isArray(c.keys) && c.keys.length <= 4 && c.keys.every(k => Number.isInteger(k) && k >= 0 && k < KEYS) && [c.code, c.layers, c.timeout, c.idle].every(Number.isInteger))) {
     comboAt = null; for (let i = 0; i < combos.length; i++) { combos[i] = {...EMPTY_COMBO(), layers: 0}; await writeCombo(i, true); }

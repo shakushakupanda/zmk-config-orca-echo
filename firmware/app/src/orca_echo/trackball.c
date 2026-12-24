@@ -474,35 +474,6 @@ static bool scroll_layer_active(void) {
     return (first && zmk_keymap_layer_active(first)) || (second && zmk_keymap_layer_active(second));
 }
 
-/* Turn ball motion into notches along whichever axis dominates. */
-static void ball_scroll(int32_t x, int32_t y) {
-    static int32_t rest_x;
-    static int32_t rest_y;
-    const int32_t step = orca_config.scroll_step;
-
-    if (abs(x) > abs(y)) {
-        rest_x += x;
-        rest_y = 0;
-    } else {
-        rest_y += y;
-        rest_x = 0;
-    }
-    const int32_t pan = rest_x / step;
-    const int32_t wheel = rest_y / step;
-
-    if (!pan && !wheel) {
-        return;
-    }
-    rest_x -= pan * step;
-    rest_y -= wheel * step;
-
-    /* Rolling down scrolls down, which is negative for a wheel. */
-    const int32_t sign = (orca_config.flags & ORCA_FLAG_REVERSE_BALL) ? -1 : 1;
-    atomic_add(&pending_wheel, -wheel * sign);
-    atomic_add(&pending_pan, pan * sign);
-    k_work_schedule(&send_work, K_NO_WAIT);
-}
-
 static void trackball_thread(void *a, void *b, void *c) {
     /* Fractions of a count lost to the rotation, carried to the next sample. */
     int32_t rest_x = 0;
@@ -561,8 +532,11 @@ static void trackball_thread(void *a, void *b, void *c) {
         diag.total_y += dy;
         wireless.largest_step = MAX(wireless.largest_step, MAX(abs(dx), abs(dy)));
 
-        rest_x += dx * angle_cos - dy * angle_sin;
-        rest_y += dx * angle_sin + dy * angle_cos;
+        const bool scrolling = scroll_layer_active();
+        const int32_t percent = scrolling ? 100 : orca_pointer_percent();
+
+        rest_x += (dx * angle_cos - dy * angle_sin) * percent / 100;
+        rest_y += (dx * angle_sin + dy * angle_cos) * percent / 100;
         const int32_t out_x = rest_x / ANGLE_SCALE;
         const int32_t out_y = rest_y / ANGLE_SCALE;
         rest_x -= out_x * ANGLE_SCALE;
@@ -571,9 +545,10 @@ static void trackball_thread(void *a, void *b, void *c) {
         if (!out_x && !out_y) {
             continue;
         }
-        if (scroll_layer_active()) {
-            ball_scroll(out_x, out_y);
+        if (scrolling) {
+            orca_ball_scroll(out_x, out_y);
         } else {
+            orca_ball_scroll_stop();
             atomic_add(&pending_x, out_x);
             atomic_add(&pending_y, out_y);
             k_work_schedule(&send_work, K_NO_WAIT);

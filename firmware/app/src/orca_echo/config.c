@@ -192,6 +192,7 @@ static void load_handler(struct k_work *work) {
         orca_keymap_load();
         orca_macro_load();
         orca_os_keys_load();
+        orca_motion_load();
         orca_combo_load();
         orca_host_os_load();
     }

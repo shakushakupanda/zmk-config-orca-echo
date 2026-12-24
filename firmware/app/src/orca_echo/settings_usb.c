@@ -64,6 +64,7 @@ static void answer_requests(struct k_work *work) {
         if (!orca_keymap_command(packet, PACKET_SIZE) &&
             !orca_combo_command(packet, PACKET_SIZE) && !orca_macro_command(packet, PACKET_SIZE) &&
             !orca_os_keys_command(packet, PACKET_SIZE) &&
+            !orca_motion_command(packet, PACKET_SIZE) &&
             !orca_device_command(packet, PACKET_SIZE)) {
             packet[0] = REJECTED;
         }
