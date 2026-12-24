@@ -116,7 +116,7 @@ select,input[type=text]{background:var(--raise);border:1px solid var(--line);bor
 .trace{display:block;width:100%;aspect-ratio:400/270;background:var(--bg);border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
 .trace path{fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .trace .axis{stroke:var(--edge);stroke-width:1;stroke-dasharray:4 5}
-.trace .raw{stroke:var(--sub)}.trace .out{stroke:var(--accent)}
+.trace .raw{stroke:var(--sub);stroke-width:5;opacity:.6}.trace .out{stroke:var(--accent)}
 .key{display:inline-flex;align-items:center;gap:6px;margin-right:14px}
 .key::before{content:"";width:18px;height:3px;border-radius:2px;background:var(--k)}
 .steps{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 8px;padding:7px;border:1px solid var(--line);border-radius:10px;min-height:44px;max-height:84px;overflow-y:auto}
@@ -878,7 +878,7 @@ function renderHolding() {
     el("div", {className: "row", style: "margin:10px 0 0"}, el("span", {className: "note", textContent: count ? `${count}個のキーは、個別の判定を使っています。` : "キーごとに変えたいときは、キーを選んで「長押しすると」を開きます。"}),
       count ? button("個別の判定をすべて標準に戻す", guard(async () => { for (let p = 0; p < KEYS; p++) if (flavors[p]) { await request([0xd9, p, 0]); flavors[p] = 0; } renderPane(); say("標準に戻しました"); })) : null));
 }
-/* ---- the path of the ball: as the sensor sees it, and as the cursor moves ---- */
+/* ---- the path of the ball: without the correction, and as the cursor moves ---- */
 const TRACE = {w: 400, h: 270, pause: 800, max: 4000, enough: 150};
 let trace = {steps: [], last: null, at: 0, mount: 65}, traceParts = null, tracing = false;
 /** The rotation the firmware does; y points down for both. */
@@ -894,7 +894,7 @@ function traceError() {
 function drawTrace() {
   if (!traceParts?.raw.isConnected) return;
   const line = degrees => { let x = 0, y = 0; return [[0, 0], ...trace.steps.map(s => { const [a, b] = turned(s, degrees); return [x += a, y += b]; })]; };
-  const correction = signed(config[F.angle]), raw = line(0), out = line(trace.mount + correction), all = [...raw, ...out];
+  const correction = signed(config[F.angle]), raw = line(trace.mount), out = line(trace.mount + correction), all = [...raw, ...out];
   const reach = i => all.reduce((m, p) => Math.max(m, Math.abs(p[i])), 1), scale = Math.min(1, (TRACE.w / 2 - 14) / reach(0), (TRACE.h / 2 - 14) / reach(1));
   const path = points => points.length > 1 ? "M" + points.map(([x, y]) => (TRACE.w / 2 + x * scale).toFixed(1) + " " + (TRACE.h / 2 + y * scale).toFixed(1)).join("L") : "";
   traceParts.raw.setAttribute("d", path(raw)); traceParts.out.setAttribute("d", path(out));
@@ -927,7 +927,7 @@ function tracePanel() {
   const fit = button("この線に合わせる", () => { const found = traceError(); if (!found) return; config[F.angle] = signed(config[F.angle]) - found.error & 255; saveConfig(); renderPane(); });
   const text = el("p", {className: "note", style: "margin:4px 0 8px"}); text.setAttribute("aria-live", "polite");
   traceParts = {raw: box.querySelector(".raw"), out: box.querySelector(".out"), text, fit};
-  return el("div", {}, heading("向き"), box, legend("センサの生の動き", "var(--sub)", `センサは${trace.mount}°傾けて付いているので、補正しなくてもこの分は回ります`), legend("補正後（カーソル）", "var(--accent)", ""), text,
+  return el("div", {}, heading("向き"), box, legend("補正前", "var(--sub)", `補正が0°のときの動きです。センサの取り付け角${trace.mount}°は回してあります`), legend("補正後（カーソル）", "var(--accent)", ""), text,
     el("div", {className: "row"}, fit, button("線を消す", () => { trace.steps = []; drawTrace(); })), angle);
 }
 function renderBall() {
