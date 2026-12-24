@@ -5,7 +5,9 @@
  * and 64; the shared behavior "keychron" does the switching. This does not depend on the keymap,
  * so no keymap can lock the switch out.
  */
+#include <zephyr/bluetooth/conn.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 
 #include <drivers/behavior.h>
 #include <dt-bindings/zmk/keychron.h>
@@ -34,6 +36,23 @@ static void stop_unused_usb(struct k_work *work) {
     }
 }
 static K_WORK_DELAYABLE_DEFINE(usb_work, stop_unused_usb);
+
+bool zmk_ble_active_conn_info(struct bt_conn_info *info); /* src/ble.c */
+
+/* Bytes 1..: format, connected, then the interval in steps of 1.25 ms, skipped events, timeout in
+ * steps of 10 ms, and what orca_wireless_delay tells. */
+void orca_wireless_diag(uint8_t *data) {
+    struct bt_conn_info info;
+
+    data[1] = 1;
+    if (zmk_endpoints_selected().transport == ZMK_TRANSPORT_BLE && zmk_ble_active_conn_info(&info)) {
+        data[2] = 1;
+        sys_put_le16(info.le.interval, &data[3]);
+        sys_put_le16(info.le.latency, &data[5]);
+        sys_put_le16(info.le.timeout, &data[7]);
+    }
+    orca_wireless_delay(&data[9]);
+}
 
 static int on_switch(const zmk_event_t *eh) {
     const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);

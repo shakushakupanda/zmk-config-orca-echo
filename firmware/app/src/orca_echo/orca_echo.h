@@ -129,6 +129,13 @@ void orca_link_sensor_diag(uint8_t *data);
 /* The same for the connected system: command DA. */
 void orca_host_os_diag(uint8_t *data);
 
+/* The same for the Bluetooth connection: command E2. */
+void orca_wireless_diag(uint8_t *data);
+
+/* 12 bytes: mouse reports that left and how long the last one waited, then the longest wait, the
+ * longest gap between two looks at the sensor and the largest step, each since last asked. */
+void orca_wireless_delay(uint8_t *data);
+
 /* In src/combo.c: forget all combos, and add one to a slot below ORCA_COMBOS. */
 void orca_combo_clear(void);
 int orca_combo_add(uint8_t slot, const uint8_t *keys, uint8_t key_count,

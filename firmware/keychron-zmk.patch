@@ -62,6 +62,50 @@ index 884b3d3..69f395d 100644
  zephyr_cc_option(-Wfatal-errors)
  
  
+diff --git a/app/include/zmk/hid.h b/app/include/zmk/hid.h
+index 13edc05..3b5c931 100644
+--- a/app/include/zmk/hid.h
++++ b/app/include/zmk/hid.h
+@@ -198,11 +198,25 @@ static const uint8_t zmk_hid_report_desc[] = {
+     HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
+     HID_USAGE(HID_USAGE_GD_X),
+     HID_USAGE(HID_USAGE_GD_Y),
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    // 16 bits, as a fast ball moves more than 127 between two Bluetooth packets.
++    HID_LOGICAL_MIN16(0x01, 0x80),
++    HID_LOGICAL_MAX16(0xFF, 0x7F),
++    HID_REPORT_SIZE(0x10),
++    HID_REPORT_COUNT(0x02),
++    HID_INPUT(ZMK_HID_MAIN_VAL_DATA | ZMK_HID_MAIN_VAL_VAR | ZMK_HID_MAIN_VAL_REL),
++    HID_USAGE(HID_USAGE_GD_WHEEL),
++    HID_LOGICAL_MIN8(-0x7F),
++    HID_LOGICAL_MAX8(0x7F),
++    HID_REPORT_SIZE(0x08),
++    HID_REPORT_COUNT(0x01),
++#else
+     HID_USAGE(HID_USAGE_GD_WHEEL),
+     HID_LOGICAL_MIN8(-0x7F),
+     HID_LOGICAL_MAX8(0x7F),
+     HID_REPORT_SIZE(0x08),
+     HID_REPORT_COUNT(0x03),
++#endif
+     HID_INPUT(ZMK_HID_MAIN_VAL_DATA | ZMK_HID_MAIN_VAL_VAR | ZMK_HID_MAIN_VAL_REL),
+     // add ac pan
+     HID_USAGE_PAGE(HID_USAGE_CONSUMER),
+@@ -296,8 +310,13 @@ struct zmk_hid_consumer_report {
+ #if IS_ENABLED(CONFIG_ZMK_MOUSE)
+ struct zmk_hid_mouse_report_body {
+     zmk_mouse_button_flags_t buttons;
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    int16_t d_x;
++    int16_t d_y;
++#else
+     int8_t d_x;
+     int8_t d_y;
++#endif
+     int8_t d_wheel;
+     int8_t d_acpan; // add
+ } __packed;
 diff --git a/app/module/drivers/kscan/kscan_gpio_matrix.c b/app/module/drivers/kscan/kscan_gpio_matrix.c
 index acc5ebd..22abd6d 100644
 --- a/app/module/drivers/kscan/kscan_gpio_matrix.c
@@ -252,6 +296,42 @@ index eaa298f..0fee85d 100644
      undecided_hold_tap = hold_tap;
  
      if (is_quick_tap(hold_tap)) {
+diff --git a/app/src/ble.c b/app/src/ble.c
+index 8cde5ad..aa529ea 100644
+--- a/app/src/ble.c
++++ b/app/src/ble.c
+@@ -1452,6 +1452,10 @@ void update_conn_param_worker(struct k_work *work) {
+         active_param->interval_max = 12;
+         active_param->interval_min = 12;
+     }
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    /* Never skip a connection event: the ball has to feel direct. */
++    active_param->latency = 0;
++#endif
+     struct bt_conn *conn;
+     bt_addr_le_t *addr = zmk_ble_active_profile_addr();
+ 
+@@ -1472,4 +1476,18 @@ void update_conn_param_worker(struct k_work *work) {
+     }
+ }
+ 
+-uint8_t zmk_ble_is_ready(void) { return profiles[active_profile].connected; }
+\ No newline at end of file
++uint8_t zmk_ble_is_ready(void) { return profiles[active_profile].connected; }
++
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++bool zmk_ble_active_conn_info(struct bt_conn_info *info) {
++    struct bt_conn *conn = bt_conn_lookup_addr_le(profiles[active_profile].bt_id,
++                                                  zmk_ble_active_profile_addr());
++    if (!conn) {
++        return false;
++    }
++    const bool found = !bt_conn_get_info(conn, info);
++
++    bt_conn_unref(conn);
++    return found;
++}
++#endif
 diff --git a/app/src/combo.c b/app/src/combo.c
 index 61671d3..7c69bbb 100644
 --- a/app/src/combo.c
@@ -366,6 +446,31 @@ index 61671d3..7c69bbb 100644
  SYS_INIT(combo_init, APPLICATION, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
  
  #endif
+diff --git a/app/src/endpoints.c b/app/src/endpoints.c
+index 7821ade..940f619 100644
+--- a/app/src/endpoints.c
++++ b/app/src/endpoints.c
+@@ -348,8 +348,20 @@ int zmk_endpoints_send_mouse_report() {
+     case ZMK_TRANSPORT_PPT: {
+ #if IS_ENABLED(CONFIG_ZMK_PPT)
+         struct zmk_hid_mouse_report *mouse_report = zmk_hid_get_mouse_report();
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++        /* The receiver has its own report descriptor, with 8 bits for each axis. */
++        uint8_t body[] = {
++            mouse_report->body.buttons,
++            (uint8_t)CLAMP(mouse_report->body.d_x, -127, 127),
++            (uint8_t)CLAMP(mouse_report->body.d_y, -127, 127),
++            (uint8_t)mouse_report->body.d_wheel,
++            (uint8_t)mouse_report->body.d_acpan,
++        };
++        int err = zmk_ppt_send_mouse_report(body, sizeof(body));
++#else
+         int err =
+             zmk_ppt_send_mouse_report((uint8_t *)&mouse_report->body, sizeof(mouse_report->body));
++#endif
+         if (err) {
+             LOG_ERR("FAILED TO SEND OVER HOG: %d", err);
+         }
 diff --git a/app/src/gatt_disc.c b/app/src/gatt_disc.c
 index 311d3ba..23ce41d 100644
 --- a/app/src/gatt_disc.c
@@ -410,6 +515,41 @@ index 311d3ba..23ce41d 100644
      memcpy(&discover_uuid, BT_UUID_DIS, sizeof(discover_uuid));
      discover_params.uuid = &discover_uuid.uuid;
      discover_params.func = discover_func;
+diff --git a/app/src/hog.c b/app/src/hog.c
+index 2c62fc3..c5705d8 100644
+--- a/app/src/hog.c
++++ b/app/src/hog.c
+@@ -413,6 +413,12 @@ int zmk_hog_send_consumer_report(struct zmk_hid_consumer_report_body *report) {
+ K_MSGQ_DEFINE(zmk_hog_mouse_msgq, sizeof(struct zmk_hid_mouse_report_body),
+               CONFIG_ZMK_BLE_MOUSE_REPORT_QUEUE_SIZE, 4);
+ 
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++/* In src/orca_echo/trackball.c: a mouse report has left, or was dropped. */
++void orca_mouse_report_done(void);
++static void mouse_report_sent(struct bt_conn *conn, void *user_data) { orca_mouse_report_done(); }
++#endif
++
+ void send_mouse_report_callback(struct k_work *work) {
+     struct zmk_hid_mouse_report_body report;
+     while (k_msgq_get(&zmk_hog_mouse_msgq, &report, K_NO_WAIT) == 0) {
+@@ -425,9 +431,17 @@ void send_mouse_report_callback(struct k_work *work) {
+             .attr = &hog_svc.attrs[13 + 4], // ccc
+             .data = &report,
+             .len = sizeof(report),
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++            .func = mouse_report_sent,
++#endif
+         };
+ 
+         int err = bt_gatt_notify_cb(conn, &notify_params);
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++        if (err) {
++            orca_mouse_report_done();
++        }
++#endif
+         if (err == -EPERM) {
+             bt_conn_set_security(conn, BT_SECURITY_L2);
+         } else if (err) {
 diff --git a/app/src/led/CMakeLists.txt b/app/src/led/CMakeLists.txt
 index c393258..d29599c 100644
 --- a/app/src/led/CMakeLists.txt
@@ -425,7 +565,7 @@ index c393258..d29599c 100644
 +endif()
  target_sources_ifdef(CONFIG_ENABLE_GPIO_LED app PRIVATE gpio_leds.c)
 diff --git a/app/src/main.c b/app/src/main.c
-index c3d3971..cb7edb1 100644
+index c3d3971..f336d1c 100644
 --- a/app/src/main.c
 +++ b/app/src/main.c
 @@ -61,6 +61,10 @@ bool i2c_is_allow_dlps(void);
@@ -439,6 +579,16 @@ index c3d3971..cb7edb1 100644
      static bool last_enable = false;
      static bool last_rgb = false;
  
+@@ -247,7 +251,8 @@ void lowpower_settings(void) {
+             user_set_scan_period(get_default_scan_period());
+         }
+     } else if (zmk_endpoints_selected().transport == ZMK_TRANSPORT_BLE) {
+-        target_cpu_freq = 40;
++        /* At 40 MHz the Orca echo falls behind with the ball, the pads and the left half. */
++        target_cpu_freq = IS_ENABLED(CONFIG_SHIELD_ORCA_ECHO_RIGHT) ? 125 : 40;
+         is_app_enabled_dlps = true;
+         user_set_scan_period(10);
+     } else {
 diff --git a/app/src/ppt/keyboard_ppt_app.c b/app/src/ppt/keyboard_ppt_app.c
 index 890e048..af052aa 100644
 --- a/app/src/ppt/keyboard_ppt_app.c

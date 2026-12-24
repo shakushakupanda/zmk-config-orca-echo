@@ -940,6 +940,12 @@ async function renderHost() {
     config.length > F.bluetoothLayers ? two(...range(0, 2).map(i => wirelessLayer("相手 " + (i + 1), F.bluetoothLayers + i, true))) : null,
     combos ? heading("充電の表示") : null, combos ? two(chargeToggle()) : null].filter(Boolean));
   if (config.length > F.bluetoothLayers) request([0xd0]).then(r => { const mv = r[30] | r[31] << 8; if (r[1] >= 2 && mv) now.after(`　電池の電圧：${(mv / 1000).toFixed(2)} V`); }).catch(() => {});
+  const link = el("p", {className: "note"}); now.parentNode.after(link);
+  if (config.length > F.bluetoothLayers) request([0xe2]).then(r => {
+    if (r[0] !== 0xe2 || !r[2]) return;
+    const at = i => r[i] | r[i + 1] << 8;
+    link.textContent = `Bluetoothの通信間隔：${at(3) * 1.25} ms、休む回数：${at(5)}、ボールの送信待ち：${at(13)} ms（最長 ${at(15)} ms）、センサの読み取り間隔：最長 ${at(17)} ms、1回の移動量：最大 ${at(19)}`;
+  }).catch(() => {});
   try {
     const r = await request([0xda]); if (r[0] !== 0xda) throw 0;
     now.textContent = HOSTS[r[1]] ?? HOSTS[0];

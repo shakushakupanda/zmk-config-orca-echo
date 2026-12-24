@@ -63,6 +63,7 @@
 #define DIAG_COMMAND_LINK 0xD2
 #define DIAG_COMMAND_LINK_SENSOR 0xD3
 #define DIAG_COMMAND_HOST_OS 0xDA
+#define DIAG_COMMAND_WIRELESS 0xE2
 #define CONFIG_COMMAND_FIRST 0xD4
 #define CONFIG_COMMAND_LAST 0xD9
 #define DIAG_REVISION 2 /* 2 added the totals at byte 21 */
@@ -311,6 +312,53 @@ static void stay_awake(void) {
     }
 }
 
+/* Over Bluetooth a report waits for the next connection event, 7.5 to 15 ms apart. Queuing more
+ * would only make the cursor lag, so motion adds up here until one of these has left. Two, as the
+ * computer confirms one only at the event after it. */
+#define IN_FLIGHT_MAX 2
+#define IN_FLIGHT_LOST_MS 300
+
+static atomic_t in_flight;
+static uint32_t sent_at[IN_FLIGHT_MAX];
+static uint8_t send_count;
+static struct {
+    uint32_t done;
+    uint16_t last_ms;
+    uint16_t longest_ms;
+    uint16_t longest_gap_ms; /* between two looks at the sensor */
+    uint16_t largest_step;   /* counts in one reading */
+} wireless;
+
+static void send_work_handler(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(send_work, send_work_handler);
+
+/* Called from src/hog.c for every mouse report, those of the buttons included. */
+void orca_mouse_report_done(void) {
+    const int waiting = atomic_get(&in_flight);
+
+    if (waiting > 0) {
+        const uint8_t oldest = (uint8_t)(send_count - waiting) % IN_FLIGHT_MAX;
+
+        wireless.last_ms = MIN(k_uptime_get_32() - sent_at[oldest], UINT16_MAX);
+        wireless.longest_ms = MAX(wireless.longest_ms, wireless.last_ms);
+        atomic_dec(&in_flight);
+    }
+    wireless.done++;
+    k_work_reschedule(&send_work, K_NO_WAIT);
+}
+
+static bool bluetooth_busy(void) {
+    if (atomic_get(&in_flight) < IN_FLIGHT_MAX) {
+        return false;
+    }
+    if (k_uptime_get_32() - sent_at[(uint8_t)(send_count - 1) % IN_FLIGHT_MAX] >
+        IN_FLIGHT_LOST_MS) {
+        atomic_clear(&in_flight); /* the connection was lost with them */
+        return false;
+    }
+    return true;
+}
+
 static void send_work_handler(struct k_work *work) {
     const enum zmk_transport transport = zmk_endpoints_selected().transport;
 
@@ -322,8 +370,14 @@ static void send_work_handler(struct k_work *work) {
         return;
     }
 
-    const int32_t x = CLAMP((int32_t)atomic_get(&pending_x), -127, 127);
-    const int32_t y = CLAMP((int32_t)atomic_get(&pending_y), -127, 127);
+    if (transport == ZMK_TRANSPORT_BLE && bluetooth_busy()) {
+        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(IN_FLIGHT_LOST_MS));
+        return;
+    }
+    /* The 2.4 GHz receiver takes 8 bits. */
+    const int32_t limit = transport == ZMK_TRANSPORT_PPT ? 127 : INT16_MAX;
+    const int32_t x = CLAMP((int32_t)atomic_get(&pending_x), -limit, limit);
+    const int32_t y = CLAMP((int32_t)atomic_get(&pending_y), -limit, limit);
     const int32_t wheel = CLAMP((int32_t)atomic_get(&pending_wheel), -127, 127);
     const int32_t pan = CLAMP((int32_t)atomic_get(&pending_pan), -127, 127);
 
@@ -345,6 +399,10 @@ static void send_work_handler(struct k_work *work) {
     report->body.d_y = y;
     report->body.d_wheel = wheel;
     report->body.d_acpan = pan;
+    if (transport == ZMK_TRANSPORT_BLE) {
+        sent_at[send_count++ % IN_FLIGHT_MAX] = k_uptime_get_32();
+        atomic_inc(&in_flight);
+    }
     if (zmk_endpoints_send_mouse_report()) {
         diag.send_errors++;
     }
@@ -361,7 +419,17 @@ static void send_work_handler(struct k_work *work) {
         k_work_schedule(k_work_delayable_from_work(work), K_NO_WAIT);
     }
 }
-static K_WORK_DELAYABLE_DEFINE(send_work, send_work_handler);
+
+void orca_wireless_delay(uint8_t *data) {
+    sys_put_le32(wireless.done, &data[0]);
+    sys_put_le16(wireless.last_ms, &data[4]);
+    sys_put_le16(wireless.longest_ms, &data[6]);
+    sys_put_le16(wireless.longest_gap_ms, &data[8]);
+    sys_put_le16(wireless.largest_step, &data[10]);
+    wireless.longest_ms = 0;
+    wireless.longest_gap_ms = 0;
+    wireless.largest_step = 0;
+}
 
 void orca_pointer_move(int32_t x, int32_t y) {
     atomic_add(&pending_x, x);
@@ -455,10 +523,16 @@ static void trackball_thread(void *a, void *b, void *c) {
     }
     diag.state = TB_RUNNING;
 
+    uint32_t looked = k_uptime_get_32();
+
     for (uint32_t tick = 0;; tick++) {
         int16_t dx, dy;
 
         k_msleep(1);
+        const uint32_t now = k_uptime_get_32();
+
+        wireless.longest_gap_ms = MAX(wireless.longest_gap_ms, MIN(now - looked, UINT16_MAX));
+        looked = now;
         if (atomic_cas(&config_changed, 1, 0)) {
             const int32_t angle = MOUNTING_ANGLE + orca_config.angle;
 
@@ -480,6 +554,7 @@ static void trackball_thread(void *a, void *b, void *c) {
         diag.last_dy = dy;
         diag.total_x += dx;
         diag.total_y += dy;
+        wireless.largest_step = MAX(wireless.largest_step, MAX(abs(dx), abs(dy)));
 
         rest_x += dx * angle_cos - dy * angle_sin;
         rest_y += dx * angle_sin + dy * angle_cos;
@@ -520,6 +595,7 @@ bool orca_device_command(uint8_t *data, uint8_t length) {
                                   : data[0] == DIAG_COMMAND_LINK        ? orca_link_diag
                                   : data[0] == DIAG_COMMAND_LINK_SENSOR ? orca_link_sensor_diag
                                   : data[0] == DIAG_COMMAND_HOST_OS     ? orca_host_os_diag
+                                  : data[0] == DIAG_COMMAND_WIRELESS    ? orca_wireless_diag
                                                                         : NULL;
 
     if (fill) {
