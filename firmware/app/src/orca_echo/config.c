@@ -17,6 +17,7 @@
 #include <zmk/event_manager.h>
 #include <zmk/events/position_state_changed.h>
 #include <zmk/keymap.h>
+#include <zmk/matrix.h>
 
 #include "keycode.h"
 #include "orca_echo.h"
@@ -61,6 +62,8 @@
                      [ORCA_HOST_WINDOWS] = 0,                                                      \
                      [ORCA_HOST_MAC] = 1,                                                          \
                      [ORCA_HOST_LINUX] = 0},                                                       \
+        .bluetooth_layer = {ORCA_LAYER_BY_HOST, ORCA_LAYER_BY_HOST, ORCA_LAYER_BY_HOST},           \
+        .radio_layer = ORCA_KEEP_LAYER,                                                            \
     }
 
 static const struct orca_config defaults = DEFAULT_CONFIG;
@@ -72,11 +75,24 @@ static uint8_t key_flavor[ORCA_KEYS];
 void behavior_hold_tap_tune(const char *behavior, int flavor, int tapping_term_ms, int quick_tap_ms,
                             int require_prior_idle_ms);
 
+static bool layer_choice_valid(uint8_t layer) {
+    return layer < ZMK_KEYMAP_LAYERS_LEN || layer == ORCA_KEEP_LAYER;
+}
+
 static bool config_valid(const struct orca_config *c) {
     for (int i = 0; i < ORCA_HOST_COUNT; i++) {
-        if (c->os_layer[i] != ORCA_KEEP_LAYER && c->os_layer[i] >= ZMK_KEYMAP_LAYERS_LEN) {
+        if (!layer_choice_valid(c->os_layer[i])) {
             return false;
         }
+    }
+    for (int i = 0; i < ORCA_BLUETOOTH_SLOTS; i++) {
+        if (!layer_choice_valid(c->bluetooth_layer[i]) &&
+            c->bluetooth_layer[i] != ORCA_LAYER_BY_HOST) {
+            return false;
+        }
+    }
+    if (!layer_choice_valid(c->radio_layer)) {
+        return false;
     }
     return c->version == ORCA_CONFIG_VERSION && IN_RANGE(c->cpi_100, 2, 32) &&
            IN_RANGE(c->angle, -45, 45) && c->touch_speed_r <= 4 && c->touch_speed_l <= 4 &&
@@ -139,13 +155,13 @@ static int config_set(const char *name, size_t len, settings_read_cb read_cb, vo
     }
     struct orca_config stored = defaults;
     if (len != sizeof(stored) && len != ORCA_CONFIG_V1_SIZE && len != ORCA_CONFIG_V2_SIZE &&
-        len != ORCA_CONFIG_V3_SIZE) {
+        len != ORCA_CONFIG_V3_SIZE && len != ORCA_CONFIG_V4_SIZE) {
         return 0;
     }
     if (read_cb(cb_arg, &stored, len) != len) {
         return 0;
     }
-    if (len == ORCA_CONFIG_V3_SIZE) {
+    if (len == ORCA_CONFIG_V3_SIZE || len == ORCA_CONFIG_V4_SIZE) {
         stored.version = ORCA_CONFIG_VERSION;
         len = sizeof(stored);
     }
@@ -175,7 +191,9 @@ static void load_handler(struct k_work *work) {
         settings_load_subtree("orca");
         orca_keymap_load();
         orca_macro_load();
+        orca_os_keys_load();
         orca_combo_load();
+        orca_host_os_load();
     }
     loaded = true;
 }
@@ -199,7 +217,7 @@ SYS_INIT(config_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 
 /* ---- Left thumb wheel ---- */
 
-#define WHEEL_POSITION 63 /* a status input that no real key uses */
+#define WHEEL_POSITION (ZMK_KEYMAP_LEN + 99) /* beyond every key, sensor and combo */
 #define WHEEL_KEY_MS 8    /* down this long, and up as long before the next */
 #define WHEEL_MAX_TAPS 8
 

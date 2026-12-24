@@ -1,23 +1,30 @@
 /*
  * SPDX-License-Identifier: 0BSD
  *
- * Tells which system the keyboard is plugged into and starts on the layer chosen for it.
+ * Tells which system the keyboard is connected to and starts on the layer chosen for it.
  *
- * Systems differ in how they ask for descriptors while they set up a USB device:
+ * Over Bluetooth, src/gatt_disc.c reads the maker's name from the computer or phone a few
+ * seconds after it connects, so the answer for each slot is remembered in flash.
+ *
+ * Over USB, systems differ in how they ask for descriptors while they set up a USB device:
  *   Windows  asks for 255 bytes of the configuration descriptor at once
  *   macOS    asks for the first 2 bytes of a string, then for all of it (iOS does the same)
  *   Linux    asks for 9 bytes of the configuration, and for strings with room for 255
  */
 #include <string.h>
 #include <zephyr/kernel.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/usb_ch9.h>
 #include <zephyr/usb/usb_device.h>
 
+#include <zmk/ble.h>
+#include <zmk/endpoints.h>
 #include <zmk/event_manager.h>
 #include <zmk/events/usb_conn_state_changed.h>
 #include <zmk/keymap.h>
+#include <zmk/ppt/keyboard_ppt_app.h>
 #include <zmk/usb.h>
 
 #include "orca_echo.h"
@@ -109,8 +116,25 @@ static enum orca_host_os guess(void) {
     return asked.long_string ? ORCA_HOST_LINUX : ORCA_HOST_UNKNOWN;
 }
 
+static bool on_usb(void) { return zmk_endpoints_selected().transport == ZMK_TRANSPORT_USB; }
+
+static uint8_t chosen_layer(void) {
+    uint8_t layer = ORCA_LAYER_BY_HOST;
+
+    switch (zmk_endpoints_selected().transport) {
+    case ZMK_TRANSPORT_BLE:
+        layer = orca_config.bluetooth_layer[zmk_ble_active_profile_index()];
+        break;
+    case ZMK_TRANSPORT_PPT:
+        return orca_config.radio_layer;
+    default:
+        break;
+    }
+    return layer == ORCA_LAYER_BY_HOST ? orca_config.os_layer[host_os] : layer;
+}
+
 static void apply_layer(void) {
-    const uint8_t layer = orca_config.os_layer[host_os];
+    const uint8_t layer = chosen_layer();
 
     applied_layer = layer;
     if (layer < ZMK_KEYMAP_LAYERS_LEN) {
@@ -119,7 +143,7 @@ static void apply_layer(void) {
 }
 
 static void decide(struct k_work *work) {
-    if (!asked.finished || handled_connection == asked.connection + 1) {
+    if (!on_usb() || !asked.finished || handled_connection == asked.connection + 1) {
         return;
     }
     if (!orca_config_ready()) {
@@ -132,9 +156,86 @@ static void decide(struct k_work *work) {
 }
 static K_WORK_DELAYABLE_DEFINE(decide_work, decide);
 
+/* ---- Bluetooth and the 2.4 GHz receiver ---- */
+
+#define WATCH_MS 250
+
+/* In src/gatt_disc.c: 0 not known yet, else as enum orca_host_os. */
+uint8_t zmk_ble_host_os(void);
+void zmk_ble_host_os_forget(void);
+
+static bool wireless_connected;
+static uint8_t slot_os[ORCA_BLUETOOTH_SLOTS];
+
+static int load_slots(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg) {
+    uint8_t stored[ORCA_BLUETOOTH_SLOTS];
+
+    if (len == sizeof(stored) && read_cb(cb_arg, stored, sizeof(stored)) == sizeof(stored)) {
+        for (int i = 0; i < ORCA_BLUETOOTH_SLOTS; i++) {
+            slot_os[i] = stored[i] < ORCA_HOST_COUNT ? stored[i] : ORCA_HOST_UNKNOWN;
+        }
+    }
+    return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(orcahosts, "orcahosts", NULL, load_slots, NULL, NULL);
+
+void orca_host_os_load(void) { settings_load_subtree("orcahosts"); }
+
+static void watch_wireless(struct k_work *work) {
+    static uint8_t slot;
+    const enum zmk_transport transport = zmk_endpoints_selected().transport;
+
+    k_work_schedule(k_work_delayable_from_work(work), K_MSEC(WATCH_MS));
+    if (transport == ZMK_TRANSPORT_USB || !orca_config_ready()) {
+        wireless_connected = false;
+        return;
+    }
+    const bool bluetooth = transport == ZMK_TRANSPORT_BLE;
+    const bool connected =
+        bluetooth ? zmk_ble_active_profile_is_connected() : zmk_ppt_is_ready();
+    const uint8_t now_slot = bluetooth ? zmk_ble_active_profile_index() : 0;
+
+    if (connected && (!wireless_connected || slot != now_slot)) {
+        slot = now_slot;
+        wireless_connected = true;
+        zmk_ble_host_os_forget(); /* it may still be that of another slot */
+        host_os = bluetooth ? slot_os[slot] : ORCA_HOST_UNKNOWN;
+        apply_layer();
+    }
+    wireless_connected = connected;
+    if (!connected || !bluetooth) {
+        return;
+    }
+    const uint8_t found = zmk_ble_host_os();
+
+    if (found && found < ORCA_HOST_COUNT && found != slot_os[slot]) {
+        slot_os[slot] = host_os = found;
+        settings_save_one("orcahosts/os", slot_os, sizeof(slot_os));
+        orca_host_os_config_changed();
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(watch_work, watch_wireless);
+
+static int watch_init(void) {
+    k_work_schedule(&watch_work, K_MSEC(WATCH_MS));
+    return 0;
+}
+SYS_INIT(watch_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+
+/* The layer decides if one of its own is set for a Mac, as it may have been chosen by hand, and as
+ * nothing else is known behind the 2.4 GHz receiver. */
+bool orca_host_is_apple(void) {
+    const uint8_t layer = orca_config.os_layer[ORCA_HOST_MAC];
+
+    return host_os == ORCA_HOST_MAC ||
+           (layer != ORCA_KEEP_LAYER && layer != orca_config.os_layer[ORCA_HOST_WINDOWS] && layer &&
+            zmk_keymap_layer_active(layer));
+}
+
 /* A layer chosen by hand stays until the next connection, so only a new setting counts. */
 void orca_host_os_config_changed(void) {
-    if (handled_connection && orca_config.os_layer[host_os] != applied_layer) {
+    if ((on_usb() ? handled_connection != 0 : wireless_connected) &&
+        chosen_layer() != applied_layer) {
         apply_layer();
     }
 }
@@ -154,4 +255,5 @@ void orca_host_os_diag(uint8_t *data) {
     data[2] = applied_layer;
     data[3] = asked.count;
     memcpy(&data[4], asked.log, sizeof(asked.log));
+    data[31] = zmk_endpoints_selected().transport; /* 0 USB, 1 Bluetooth, 2 2.4 GHz */
 }

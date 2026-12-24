@@ -14,6 +14,8 @@ enum orca_host_os {
     ORCA_HOST_COUNT,
 };
 #define ORCA_KEEP_LAYER 0xFF
+#define ORCA_LAYER_BY_HOST 0xFE
+#define ORCA_BLUETOOTH_SLOTS 3
 
 /* User settings, also the byte layout used on the raw HID interface and in flash. */
 struct orca_config {
@@ -43,12 +45,17 @@ struct orca_config {
     uint8_t mod_tap_quick_tap; /* quick_tap is for layer-taps only since then */
     /* Added in version 4: layer to start on, by enum orca_host_os; ORCA_KEEP_LAYER for none. */
     uint8_t os_layer[ORCA_HOST_COUNT];
+    /* Added in version 5: the same for each Bluetooth slot and for the 2.4 GHz receiver.
+     * ORCA_LAYER_BY_HOST: by os_layer. */
+    uint8_t bluetooth_layer[ORCA_BLUETOOTH_SLOTS];
+    uint8_t radio_layer;
 };
 
-#define ORCA_CONFIG_VERSION 4
+#define ORCA_CONFIG_VERSION 5
 #define ORCA_CONFIG_V1_SIZE 11
 #define ORCA_CONFIG_V2_SIZE 19
 #define ORCA_CONFIG_V3_SIZE 21
+#define ORCA_CONFIG_V4_SIZE 25
 #define ORCA_KEYS 56 /* 4 rows of 14, both halves */
 #define ORCA_FLAG_REVERSE_R 0x01
 #define ORCA_FLAG_REVERSE_L 0x02
@@ -81,14 +88,23 @@ bool orca_device_command(uint8_t *data, uint8_t length);
 
 bool orca_combo_command(uint8_t *data, uint8_t length);
 bool orca_macro_command(uint8_t *data, uint8_t length);
+bool orca_os_keys_command(uint8_t *data, uint8_t length);
+
+/* Whether the keys for a Mac, iPhone or iPad are the right ones now. */
+bool orca_host_is_apple(void);
 
 #define ORCA_COMBOS 24
 #define ORCA_MACROS 16
+#define ORCA_OS_KEYS 64
 
 /* Combos: those of the keymap file at first, then those kept in flash. */
 void orca_combo_init(void);
 void orca_combo_load(void);
 void orca_macro_load(void);
+void orca_os_keys_load(void);
+
+/* Which system was last seen in each Bluetooth slot. */
+void orca_host_os_load(void);
 
 /* Queue pointer motion. */
 void orca_pointer_move(int32_t x, int32_t y);

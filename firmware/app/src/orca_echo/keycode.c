@@ -66,6 +66,15 @@ static const struct {
     [LAYER_TOGGLE] = {0x5260, "toggle_layer"},
     [LAYER_NEXT_KEY] = {0x5280, "sticky_layer"},
 };
+static const struct {
+    uint16_t code;
+    char *behavior;
+} wireless_keys[] = {
+    {ORCA_CODE_BLUETOOTH, "bt_pair_0"},
+    {ORCA_CODE_BLUETOOTH + 1, "bt_pair_1"},
+    {ORCA_CODE_BLUETOOTH + 2, "bt_pair_2"},
+    {ORCA_CODE_RADIO, "ppt_pair_0"},
+};
 #define NEXT_KEY_MODS 0x52A0
 #define FIELD_5_BITS 0x1F
 
@@ -203,9 +212,20 @@ static bool convert(uint16_t code, struct zmk_behavior_binding *b) {
         b->param1 = mods_to_usage(low);
         return b->param1 != 0;
     }
+    for (int i = 0; i < ARRAY_SIZE(wireless_keys); i++) {
+        if (code == wireless_keys[i].code) {
+            b->behavior_dev = wireless_keys[i].behavior;
+            return true;
+        }
+    }
     if (IN_RANGE(code, ORCA_CODE_MACRO, ORCA_CODE_MACRO + ORCA_MACROS - 1)) {
         b->behavior_dev = "zm_ma";
         b->param1 = code - ORCA_CODE_MACRO;
+        return true;
+    }
+    if (IN_RANGE(code, ORCA_CODE_OS_KEY, ORCA_CODE_OS_KEY + ORCA_OS_KEYS - 1)) {
+        b->behavior_dev = ORCA_OS_KEY_BEHAVIOR;
+        b->param1 = code - ORCA_CODE_OS_KEY;
         return true;
     }
     return false;
@@ -260,8 +280,16 @@ int orca_binding_to_code(const struct zmk_behavior_binding *b) {
 
         return mods >= 0 ? NEXT_KEY_MODS | mods : -1;
     }
+    for (int i = 0; i < ARRAY_SIZE(wireless_keys); i++) {
+        if (!strcmp(name, wireless_keys[i].behavior)) {
+            return wireless_keys[i].code;
+        }
+    }
     if (!strcmp(name, "zm_ma")) {
         return b->param1 < ORCA_MACROS ? ORCA_CODE_MACRO + (int)b->param1 : -1;
+    }
+    if (!strcmp(name, ORCA_OS_KEY_BEHAVIOR)) {
+        return b->param1 < ORCA_OS_KEYS ? ORCA_CODE_OS_KEY + (int)b->param1 : -1;
     }
     return -1;
 }

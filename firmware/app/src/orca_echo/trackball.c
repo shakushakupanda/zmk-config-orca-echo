@@ -22,9 +22,11 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/usb_device.h>
 
+#include <zmk/ble.h>
 #include <zmk/endpoints.h>
 #include <zmk/hid.h>
 #include <zmk/keymap.h>
+#include <zmk/ppt/keyboard_ppt_app.h>
 #include <zmk/usb.h>
 
 #include "orca_echo.h"
@@ -63,7 +65,7 @@
 #define DIAG_COMMAND_HOST_OS 0xDA
 #define CONFIG_COMMAND_FIRST 0xD4
 #define CONFIG_COMMAND_LAST 0xD9
-#define DIAG_REVISION 1
+#define DIAG_REVISION 2 /* 2 added the totals at byte 21 */
 
 enum trackball_state { TB_STARTING, TB_NOT_FOUND, TB_RUNNING, TB_PIN_ERROR };
 
@@ -81,6 +83,9 @@ static struct {
     int16_t last_dy;
     uint32_t samples;
     uint32_t send_errors;
+    /* All motion so far as the sensor sees it, before the rotation. They wrap around. */
+    uint32_t total_x;
+    uint32_t total_y;
 } diag;
 
 /* Written by the sensor threads, drained by the system work queue. */
@@ -273,11 +278,43 @@ static void mouse_layer_motion(uint32_t distance) {
 
 /* ---- Reporting ---- */
 
-static void send_work_handler(struct k_work *work) {
-    const enum usb_dc_status_code usb = zmk_usb_get_status();
+/* Never wake or block on a host that is not listening. */
+static bool host_listening(enum zmk_transport transport) {
+    switch (transport) {
+    case ZMK_TRANSPORT_USB:
+        return zmk_usb_get_status() != USB_DC_SUSPEND &&
+               zmk_usb_get_conn_state() == ZMK_USB_CONN_HID;
+    case ZMK_TRANSPORT_BLE:
+        return zmk_ble_active_profile_is_connected();
+    case ZMK_TRANSPORT_PPT:
+        return zmk_ppt_is_ready();
+    default:
+        return false;
+    }
+}
 
-    /* Never wake or block on a host that is not listening. */
-    if (usb == USB_DC_SUSPEND || zmk_usb_get_conn_state() != ZMK_USB_CONN_HID) {
+/* Wireless links carry a report every 7.5 ms at best. Motion adds up in between. */
+#define WIRELESS_INTERVAL_MS 8
+
+/* The keyboard goes to sleep without this when only the ball is used. */
+#define STAY_AWAKE_MS 5000
+uint16_t zmk_battery_millivolts(void); /* src/battery.c */
+void raise_active_event(void); /* src/activity.c */
+
+static void stay_awake(void) {
+    static int64_t last;
+    const int64_t now = k_uptime_get();
+
+    if (now - last > STAY_AWAKE_MS) {
+        last = now;
+        raise_active_event();
+    }
+}
+
+static void send_work_handler(struct k_work *work) {
+    const enum zmk_transport transport = zmk_endpoints_selected().transport;
+
+    if (!host_listening(transport)) {
         atomic_clear(&pending_x);
         atomic_clear(&pending_y);
         atomic_clear(&pending_wheel);
@@ -316,27 +353,30 @@ static void send_work_handler(struct k_work *work) {
     report->body.d_wheel = 0;
     report->body.d_acpan = 0;
 
-    if (atomic_get(&pending_x) || atomic_get(&pending_y) || atomic_get(&pending_wheel) ||
-        atomic_get(&pending_pan)) {
-        k_work_submit(work);
+    stay_awake();
+    if (transport != ZMK_TRANSPORT_USB) {
+        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(WIRELESS_INTERVAL_MS));
+    } else if (atomic_get(&pending_x) || atomic_get(&pending_y) || atomic_get(&pending_wheel) ||
+               atomic_get(&pending_pan)) {
+        k_work_schedule(k_work_delayable_from_work(work), K_NO_WAIT);
     }
 }
-static K_WORK_DEFINE(send_work, send_work_handler);
+static K_WORK_DELAYABLE_DEFINE(send_work, send_work_handler);
 
 void orca_pointer_move(int32_t x, int32_t y) {
     atomic_add(&pending_x, x);
     atomic_add(&pending_y, y);
-    k_work_submit(&send_work);
+    k_work_schedule(&send_work, K_NO_WAIT);
 }
 
 void orca_pointer_add_wheel(int32_t notches) {
     atomic_add(&pending_wheel, notches);
-    k_work_submit(&send_work);
+    k_work_schedule(&send_work, K_NO_WAIT);
 }
 
 void orca_pointer_add_pan(int32_t notches) {
     atomic_add(&pending_pan, notches);
-    k_work_submit(&send_work);
+    k_work_schedule(&send_work, K_NO_WAIT);
 }
 
 /* Sine scaled by 1000 for -180..360 degrees, within 0.2 % (Bhaskara's approximation). */
@@ -387,7 +427,7 @@ static void ball_scroll(int32_t x, int32_t y) {
     const int32_t sign = (orca_config.flags & ORCA_FLAG_REVERSE_BALL) ? -1 : 1;
     atomic_add(&pending_wheel, -wheel * sign);
     atomic_add(&pending_pan, pan * sign);
-    k_work_submit(&send_work);
+    k_work_schedule(&send_work, K_NO_WAIT);
 }
 
 static void trackball_thread(void *a, void *b, void *c) {
@@ -438,6 +478,8 @@ static void trackball_thread(void *a, void *b, void *c) {
         diag.samples++;
         diag.last_dx = dx;
         diag.last_dy = dy;
+        diag.total_x += dx;
+        diag.total_y += dy;
 
         rest_x += dx * angle_cos - dy * angle_sin;
         rest_y += dx * angle_sin + dy * angle_cos;
@@ -454,7 +496,7 @@ static void trackball_thread(void *a, void *b, void *c) {
         } else {
             atomic_add(&pending_x, out_x);
             atomic_add(&pending_y, out_y);
-            k_work_submit(&send_work);
+            k_work_schedule(&send_work, K_NO_WAIT);
         }
     }
 }
@@ -501,5 +543,9 @@ bool orca_device_command(uint8_t *data, uint8_t length) {
     sys_put_le16(diag.last_dy, &data[11]);
     sys_put_le32(diag.samples, &data[13]);
     sys_put_le32(diag.send_errors, &data[17]);
+    sys_put_le32(diag.total_x, &data[21]);
+    sys_put_le32(diag.total_y, &data[25]);
+    data[29] = MOUNTING_ANGLE;
+    sys_put_le16(zmk_battery_millivolts(), &data[30]);
     return true;
 }

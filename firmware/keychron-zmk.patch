@@ -2,7 +2,7 @@ Changes to https://github.com/Keychron/zmk, commit 7f8d16732a3782e237915bff30a1f
 MIT License, Copyright (c) 2020 The ZMK Contributors.
 
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index 884b3d3..315772c 100644
+index 884b3d3..69f395d 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -180,7 +180,10 @@ add_subdirectory_ifdef(CONFIG_SETTINGS src/settings/)
@@ -28,7 +28,7 @@ index 884b3d3..315772c 100644
  # rgb_matrix_drivers.c
  zephyr_code_relocate(FILES src/rgb/rgb_matrix_drivers.c LOCATION ITCM)
  # battery.c
-@@ -239,6 +244,31 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
+@@ -239,6 +244,33 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
  target_sources_ifdef(CONFIG_ZMK_SSD1306 app PRIVATE src/disp.c)
  target_sources(app PRIVATE src/gatt_disc.c)
  
@@ -38,7 +38,9 @@ index 884b3d3..315772c 100644
 +  target_sources(app PRIVATE src/orca_echo/touchpad.c)
 +  target_sources(app PRIVATE src/orca_echo/link.c)
 +  target_sources(app PRIVATE src/orca_echo/config.c)
-+  target_sources(app PRIVATE src/orca_echo/charge_led.c)
++  target_sources(app PRIVATE src/orca_echo/status_led.c)
++  target_sources(app PRIVATE src/orca_echo/wireless.c)
++  target_sources(app PRIVATE src/orca_echo/os_keys.c)
 +  target_sources(app PRIVATE src/orca_echo/combo_store.c)
 +  target_sources(app PRIVATE src/orca_echo/host_os.c)
 +  target_sources(app PRIVATE src/orca_echo/keycode.c)
@@ -152,6 +154,37 @@ index acc5ebd..22abd6d 100644
  #else
      volatile uint32_t port;
      uint32_t key;
+diff --git a/app/src/activity.c b/app/src/activity.c
+index 174ade4..c8ac9c6 100644
+--- a/app/src/activity.c
++++ b/app/src/activity.c
+@@ -225,6 +225,8 @@ void activity_work_handler(struct k_work *work) {
+ 
+ #if IS_ENABLED(CONFIG_ZMK_SLEEP)
+     if ((inactive_time > max_sleep_time || force_to_sleep() || bat_is_shutdown()) &&
++        /* Waking up from this has not been checked on the Orca echo. */
++        !IS_ENABLED(CONFIG_SHIELD_ORCA_ECHO_RIGHT) &&
+         (zmk_endpoints_selected().transport != ZMK_TRANSPORT_USB) && all_key_up())
+     // && !get_rgb_test_start())
+     {
+diff --git a/app/src/battery.c b/app/src/battery.c
+index 69b2958..5efc59a 100644
+--- a/app/src/battery.c
++++ b/app/src/battery.c
+@@ -306,7 +306,13 @@ void check_voltage_when_boot(void) {
+     LOG_ERR("last_state_of_charge:%d", last_state_of_charge);
+     bat_enable_dlps = true;
+ }
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++/* The voltage reading has not been checked on this board, so nothing is switched off by it. */
++bool bat_is_shutdown(void) { return false; }
++uint16_t zmk_battery_millivolts(void) { return voltage; }
++#else
+ bool bat_is_shutdown(void) { return bat_shutdown; }
++#endif
+ 
+ void clear_bat_shutdown(void) {
+     if (bat_shutdown) {
 diff --git a/app/src/behaviors/behavior_hold_tap.c b/app/src/behaviors/behavior_hold_tap.c
 index eaa298f..0fee85d 100644
 --- a/app/src/behaviors/behavior_hold_tap.c
@@ -333,6 +366,50 @@ index 61671d3..7c69bbb 100644
  SYS_INIT(combo_init, APPLICATION, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
  
  #endif
+diff --git a/app/src/gatt_disc.c b/app/src/gatt_disc.c
+index 311d3ba..23ce41d 100644
+--- a/app/src/gatt_disc.c
++++ b/app/src/gatt_disc.c
+@@ -21,6 +21,15 @@ enum {
+ static struct bt_conn *default_conn;
+ static uint8_t os_type;
+ static bool manf_found;
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++/* 0 not known, 1 Windows, 2 Apple. os_type alone does not tell the first two apart. */
++static uint8_t host_os;
++uint8_t zmk_ble_host_os(void) { return host_os; }
++void zmk_ble_host_os_forget(void) { host_os = 0; }
++#define FOUND_HOST_OS(os) host_os = (os)
++#else
++#define FOUND_HOST_OS(os)
++#endif
+ static bool pnp_start;
+ void start_discover_worker(struct k_work *work);
+ K_WORK_DELAYABLE_DEFINE(start_discover_work, start_discover_worker);
+@@ -33,6 +42,7 @@ static uint8_t read_pnp_cb(struct bt_conn *conn, uint8_t err, struct bt_gatt_rea
+     LOG_HEXDUMP_DBG(p_data, length, "pnp");
+     if (p_data[0] == 1 && p_data[1] == 6 && p_data[2] == 0) {
+         os_type = OS_TYPE_WIN;
++        FOUND_HOST_OS(1);
+         LOG_DBG("os WIN found");
+     }
+     return BT_GATT_ITER_STOP;
+@@ -44,6 +54,7 @@ static uint8_t read_manf_cb(struct bt_conn *conn, uint8_t err, struct bt_gatt_re
+     // LOG_HEXDUMP_DBG(p_data,length,"manf");
+     if (memcmp(p_data, "Apple", 5) == 0) {
+         os_type = OS_TYPE_MAC;
++        FOUND_HOST_OS(2);
+         LOG_DBG("os mac found");
+     }
+ 
+@@ -121,6 +132,7 @@ void start_discover(struct bt_conn *conn, uint32_t delay) {
+ void start_discover_worker(struct k_work *work) {
+     manf_found = false;
+     pnp_start = false;
++    FOUND_HOST_OS(0);
+     memcpy(&discover_uuid, BT_UUID_DIS, sizeof(discover_uuid));
+     discover_params.uuid = &discover_uuid.uuid;
+     discover_params.func = discover_func;
 diff --git a/app/src/led/CMakeLists.txt b/app/src/led/CMakeLists.txt
 index c393258..d29599c 100644
 --- a/app/src/led/CMakeLists.txt
@@ -347,6 +424,21 @@ index c393258..d29599c 100644
 +  target_sources(app PRIVATE leds.c)
 +endif()
  target_sources_ifdef(CONFIG_ENABLE_GPIO_LED app PRIVATE gpio_leds.c)
+diff --git a/app/src/main.c b/app/src/main.c
+index c3d3971..cb7edb1 100644
+--- a/app/src/main.c
++++ b/app/src/main.c
+@@ -61,6 +61,10 @@ bool i2c_is_allow_dlps(void);
+ #endif
+ 
+ enum PMCheckResult app_enter_dlps_check(void) {
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    /* Deep sleep would cut off the link to the left half, the trackball and the touch pads. */
++    return PM_CHECK_FAIL;
++#endif
+     static bool last_enable = false;
+     static bool last_rgb = false;
+ 
 diff --git a/app/src/ppt/keyboard_ppt_app.c b/app/src/ppt/keyboard_ppt_app.c
 index 890e048..af052aa 100644
 --- a/app/src/ppt/keyboard_ppt_app.c
