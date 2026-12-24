@@ -425,6 +425,19 @@ function renderBoard() {
 }
 
 /* ---------- key pane ---------- */
+/** The layer that turns the ball into a scroll wheel, on the same side (WIN or MAC) as the open layer; 0 if none. */
+function scrollLayer() {
+  const set = config ? [config[F.scrollLayer], config[F.scrollLayer2]].filter(l => l && l < layers.length) : [];
+  return paired() && set.find(l => l % 2 === layer % 2) || set[0] || 0;
+}
+/** Why the hold side of a key cannot be chosen. */
+function holdNote(now) {
+  if (now.kind === "through") return "このキーは「下のレイヤーと同じ」です。長押しを付けるには、先に短く押したときのキー（右クリックなど）を選んでください。";
+  if (now.kind === "none") return "長押しを付けるには、先に短く押したときのキーを選んでください。";
+  if (now.kind !== "key") return "レイヤーのキーには、長押しを付けられません。";
+  if (now.mods) return "修飾キー付きの割り当てには、長押しを付けられません。";
+  return isClick(now.tap) ? "クリックに長押しを付けるには、テスト版9以降のファームが必要です。" : "長押しは、文字や記号、クリックのキーに付けられます。";
+}
 const KEYBOARD = {
   jis: [[0x35, ...range(0x1e, 0x27), 0x2d, 0x2e, 0x89, [0x2a, 1.4], 0x49, 0x4a, 0x4b],
         [[0x2b, 1.4], 20, 26, 8, 21, 23, 28, 24, 12, 18, 19, 0x2f, 0x30, [0x28, 2], 0x4c, 0x4d, 0x4e],
@@ -465,7 +478,7 @@ function renderKey() {
   const left = el("div", {className: "slots"},
     slotButton("tap", now.kind === "layer" ? now.layerKind[1] : "短く押すと", tapName(now, code)),
     slotButton("hold", "長押しすると", holdName(now.hold), canHold));
-  if (!canHold && !isPad && now.kind === "key") left.append(el("p", {className: "note", textContent: now.mods ? "修飾キー付きの割り当てには、長押しを付けられません。" : isClick(now.tap) ? "クリックに長押しを付けるには、テスト版9以降のファームが必要です。" : "長押しは、文字や記号、クリックのキーに付けられます。"}));
+  if (!canHold && !isPad) left.append(el("p", {className: "note", textContent: holdNote(now)}));
   if (isPad) left.append(el("p", {className: "note", textContent: "パッドを短くタップしたときの動きです。タップは一瞬なので、長押しは付けられません。"}));
   $("key").replaceChildren(el("div", {className: "edit"}, left, el("div", {}, ...(slot === "hold" ? holdChoices(now) : tapChoices(code, now)))));
 }
@@ -502,13 +515,18 @@ function tapChoices(code, now) {
     out.push(el("div", {className: "row"}, el("span", {className: "lab", style: "width:130px", textContent: name}), ...layers.map((_, l) => l || base === 0x5200 ? pick(base | l, layerName(l)) : null)));
   }
   else if (group === "off") out.push(list([pick(0, "なし（何もしない）"), layer ? pick(1, "下のレイヤーと同じ") : null].filter(Boolean)));
-  else out.push(list(LISTS[group].map(c => pick(now.hold && mayHold(c) ? now.hold | c : c, keyName(c)))));      // keep an existing hold action
+  else {
+    out.push(list(LISTS[group].map(c => pick(now.hold && mayHold(c) ? now.hold | c : c, keyName(c)))));       // keep an existing hold action
+    const scroll = scrollLayer();
+    if (group === "mouse" && scroll) out.push(el("div", {className: "row", style: "margin-top:10px"}, pick(0x5220 | scroll, "押している間、ボールでスクロール")));
+  }
   return out;
 }
 function holdChoices(now) {
   if (!config) return [el("p", {textContent: NEED})];
   const pick = (h, name) => button(name, guard(() => assign(h | now.tap)), h === now.hold, "pick");
-  const out = [el("div", {className: "row"}, pick(0, "なし")),
+  const scroll = scrollLayer();
+  const out = [el("div", {className: "row"}, pick(0, "なし"), scroll ? pick(0x4000 | scroll << 8, "ボールでスクロール") : null),
     el("div", {className: "row"}, el("span", {className: "lab", textContent: "修飾キー"}), ...MODS.map(([bit, name]) => pick(0x2000 | bit << 8, name)), ...MODS.map(([bit, name]) => pick(0x3000 | bit << 8, "右" + name))),
     el("div", {className: "row"}, el("span", {className: "lab", textContent: "レイヤー"}), ...range(1, Math.min(layers.length, 16) - 1).map(l => pick(0x4000 | l << 8, layerName(l))))];
   if (isClick(now.tap)) out.push(el("p", {className: "note", textContent: "長押しを付けたクリックは、指を離したときに押されます。押し続けると長押し側になるので、ドラッグには長押しなしのクリックキーを使ってください。"}));
