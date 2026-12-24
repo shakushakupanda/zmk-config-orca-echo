@@ -1,0 +1,404 @@
+Changes to https://github.com/Keychron/zmk, commit 7f8d16732a3782e237915bff30a1f67de09268b7.
+
+app/src/launcher/: GPL-2.0-or-later. launcher.c carries no notice upstream, but much of it
+matches quantum/via.c of QMK Firmware (Copyright 2019 Jason Williams (Wilba)).
+Everything else: MIT, Copyright (c) 2020 The ZMK Contributors.
+
+diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
+index 884b3d3..f68349f 100644
+--- a/app/CMakeLists.txt
++++ b/app/CMakeLists.txt
+@@ -224,7 +224,9 @@ zephyr_code_relocate(FILES src/activity.c LOCATION ITCM)
+ # sensors.c
+ zephyr_code_relocate(FILES src/sensors.c LOCATION ITCM)
+ # leds.c
+-zephyr_code_relocate(FILES src/led/leds.c LOCATION ITCM)
++if (NOT CONFIG_SHIELD_ORCA_ECHO_RIGHT)
++  zephyr_code_relocate(FILES src/led/leds.c LOCATION ITCM)
++endif()
+ # rgb_matrix_drivers.c
+ zephyr_code_relocate(FILES src/rgb/rgb_matrix_drivers.c LOCATION ITCM)
+ # battery.c
+@@ -239,6 +241,21 @@ add_subdirectory_ifdef(CONFIG_ZMK_SSD1306 src/ssd1306)
+ target_sources_ifdef(CONFIG_ZMK_SSD1306 app PRIVATE src/disp.c)
+ target_sources(app PRIVATE src/gatt_disc.c)
+ 
++if (CONFIG_SHIELD_ORCA_ECHO_RIGHT)
++  target_sources(app PRIVATE src/orca_echo/stubs.c)
++  target_sources(app PRIVATE src/orca_echo/trackball.c)
++  target_sources(app PRIVATE src/orca_echo/touchpad.c)
++  target_sources(app PRIVATE src/orca_echo/link.c)
++  target_sources(app PRIVATE src/orca_echo/config.c)
++  # Four hex digits that change with the default keymap; used by src/launcher/launcher.c.
++  set(ORCA_KEYMAP ${CMAKE_CURRENT_SOURCE_DIR}/boards/shields/orca_echo_right/orca_echo_right.keymap)
++  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ORCA_KEYMAP})
++  file(SHA256 ${ORCA_KEYMAP} ORCA_KEYMAP_HASH)
++  string(SUBSTRING ${ORCA_KEYMAP_HASH} 0 4 ORCA_KEYMAP_HASH)
++  set_source_files_properties(src/launcher/launcher.c PROPERTIES
++    COMPILE_DEFINITIONS ORCA_ECHO_KEYMAP_REV=0x${ORCA_KEYMAP_HASH})
++endif()
++
+ zephyr_cc_option(-Wfatal-errors)
+ 
+ 
+diff --git a/app/module/drivers/kscan/kscan_gpio_matrix.c b/app/module/drivers/kscan/kscan_gpio_matrix.c
+index acc5ebd..22abd6d 100644
+--- a/app/module/drivers/kscan/kscan_gpio_matrix.c
++++ b/app/module/drivers/kscan/kscan_gpio_matrix.c
+@@ -45,7 +45,7 @@ struct gpio_rtl87x2g_config {
+     GPIO_TypeDef *port_base;
+     struct gpio_rtl87x2g_irq_info *irq_info;
+ };
+-#if defined(CONFIG_COL_595_OUTPUT)
++#if defined(CONFIG_COL_595_OUTPUT) && !defined(CONFIG_COL_595_ORCA_ECHO)
+ const struct gpio_dt_spec hc595_shift_clk = GPIO_DT_SPEC_GET(DT_NODELABEL(clk_595), gpios);
+ const struct gpio_dt_spec hc595_data = GPIO_DT_SPEC_GET(DT_NODELABEL(data_595), gpios);
+ const struct gpio_dt_spec hc595_latch_clk = GPIO_DT_SPEC_GET(DT_NODELABEL(rclk_595), gpios);
+@@ -64,6 +64,31 @@ const struct gpio_dt_spec c16_gpio = GPIO_DT_SPEC_GET_BY_IDX(DT_NODELABEL(kscan0
+ #define HC595_LATCH_CLK_LOW (GPIOA->GPIO_DR &= ~BIT(5))
+ #define HC595_LATCH_CLK_HIGH (GPIOA->GPIO_DR |= BIT(5))
+ #endif
++#if defined(CONFIG_COL_595_ORCA_ECHO)
++/* Orca echo right half: DATA=P3_3 (GPIOB0), RCLK=P0_4 (GPIOA4), SRCLK=P1_2 (GPIOA10).
++ * Bit n drives column n, active low. Bit 7 is not connected to a column. */
++#define ORCA_595_COLS 7
++#define ORCA_595_IDLE BIT_MASK(ORCA_595_COLS)
++#define ORCA_ROW_MASK (BIT(1) | BIT(2) | BIT(3) | BIT(4)) /* GPIOB1-4 = P3_4-P3_7 */
++
++static void orca_595_write(uint8_t value) {
++    const uint32_t key = irq_lock();
++
++    for (int bit = 7; bit >= 0; bit--) {
++        if (value & BIT(bit)) {
++            GPIOB->GPIO_DR |= BIT(0);
++        } else {
++            GPIOB->GPIO_DR &= ~BIT(0);
++        }
++        GPIOA->GPIO_DR |= BIT(10);
++        GPIOA->GPIO_DR &= ~BIT(10);
++    }
++    GPIOA->GPIO_DR |= BIT(4);
++    GPIOA->GPIO_DR &= ~BIT(4);
++    irq_unlock(key);
++}
++#endif
++
+ // static int gpio_rtl87x2g_gpio2pad(uint8_t port_num, uint32_t pin)
+ // {
+ //  /* There is no reuse situation for gpioa */
+@@ -299,6 +324,9 @@ static int kscan_matrix_set_all_outputs(const struct device *dev, const int valu
+             gpio->GPIOx->GPIO_DR &= ~BIT(gpio->spec.pin); // set 0
+     }
+ 
++#elif defined(CONFIG_COL_595_ORCA_ECHO)
++    /* All columns low while waiting for a key, all high (idle) while scanning. */
++    orca_595_write(value ? 0 : ORCA_595_IDLE);
+ #else
+     LOG_ERR("set output:%d", value);
+ #if defined(CONFIG_COL_595_AND_GPIOS_OUTPUT)
+@@ -648,6 +676,36 @@ static int kscan_matrix_read(const struct device *dev) {
+             port = data->inputs.gpios[0].GPIOx->GPIO_PAD_STATE;
+         }
+     }
++#elif defined(CONFIG_COL_595_ORCA_ECHO)
++    volatile uint32_t port;
++
++    for (int col = 0; col < config->outputs.len; col++) {
++        orca_595_write(ORCA_595_IDLE & ~BIT(col));
++        /* Let the rows settle before sampling them. */
++        for (int i = 0; i < 50; i++) {
++            port = GPIOB->GPIO_PAD_STATE;
++        }
++        const uint32_t rows = GPIOB->GPIO_PAD_STATE & ORCA_ROW_MASK;
++
++        for (int j = 0; j < data->inputs.len; j++) {
++            const struct kscan_gpio *in_gpio = &data->inputs.gpios[j];
++            const int index = state_index_io(config, in_gpio->index, col);
++            const bool active = !(rows & BIT(in_gpio->spec.pin));
++#if CONFIG_LAUNCHER_USER_SET_DEBOUNCE
++            zmk_debounce_update(&data->matrix_state[index], active,
++                                user_debounce.debounce_scan_period_ms,
++                                &user_debounce.debounce_config);
++#else
++            zmk_debounce_update(&data->matrix_state[index], active, config->debounce_scan_period_ms,
++                                &config->debounce_config);
++#endif
++        }
++    }
++    orca_595_write(ORCA_595_IDLE);
++    for (int i = 0; i < 20; i++) {
++        port = GPIOB->GPIO_PAD_STATE;
++    }
++    ARG_UNUSED(port);
+ #else
+     volatile uint32_t port;
+     uint32_t key;
+diff --git a/app/src/behaviors/behavior_hold_tap.c b/app/src/behaviors/behavior_hold_tap.c
+index eaa298f..0fee85d 100644
+--- a/app/src/behaviors/behavior_hold_tap.c
++++ b/app/src/behaviors/behavior_hold_tap.c
+@@ -76,6 +76,7 @@ struct active_hold_tap {
+     int64_t timestamp;
+     enum status status;
+     const struct behavior_hold_tap_config *config;
++    enum flavor flavor;
+     struct k_work_delayable work;
+     bool work_is_cancelled;
+ 
+@@ -520,7 +521,7 @@ static void decide_hold_tap(struct active_hold_tap *hold_tap,
+     }
+ 
+     // If the hold-tap behavior is still undecided, attempt to decide it.
+-    switch (hold_tap->config->flavor) {
++    switch (hold_tap->flavor) {
+     case FLAVOR_HOLD_PREFERRED:
+         decide_hold_preferred(hold_tap, decision_moment);
+         break;
+@@ -544,7 +545,7 @@ static void decide_hold_tap(struct active_hold_tap *hold_tap,
+     // Since the hold-tap has been decided, clean up undecided_hold_tap and
+     // execute the decided behavior.
+     LOG_DBG("%d decided %s (%s decision moment %s)", hold_tap->position,
+-            status_str(hold_tap->status), flavor_str(hold_tap->config->flavor),
++            status_str(hold_tap->status), flavor_str(hold_tap->flavor),
+             decision_moment_str(decision_moment));
+     undecided_hold_tap = NULL;
+     press_binding(hold_tap);
+@@ -580,6 +581,28 @@ static void update_hold_status_for_retro_tap(uint32_t ignore_position) {
+     }
+ }
+ uint8_t get_key_press_num(void);
++
++/* Lets a keyboard choose the flavor for each key. */
++__attribute__((weak)) int behavior_hold_tap_flavor(const char *behavior, uint32_t position,
++                                                   int configured) {
++    return configured;
++}
++
++/* Change a hold-tap behavior at run time. Its configuration is not const for this reason. */
++void behavior_hold_tap_tune(const char *behavior, int flavor, int tapping_term_ms, int quick_tap_ms,
++                            int require_prior_idle_ms) {
++    const struct device *dev = zmk_behavior_get_binding(behavior);
++
++    if (!dev) {
++        return;
++    }
++    struct behavior_hold_tap_config *cfg = (struct behavior_hold_tap_config *)dev->config;
++
++    cfg->flavor = flavor;
++    cfg->tapping_term_ms = tapping_term_ms;
++    cfg->quick_tap_ms = quick_tap_ms > 0 ? quick_tap_ms : -1;
++    cfg->require_prior_idle_ms = require_prior_idle_ms > 0 ? require_prior_idle_ms : -1;
++}
+ static int on_hold_tap_binding_pressed(struct zmk_behavior_binding *binding,
+                                        struct zmk_behavior_binding_event event) {
+     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
+@@ -603,6 +626,7 @@ static int on_hold_tap_binding_pressed(struct zmk_behavior_binding *binding,
+     }
+ 
+     LOG_DBG("%d new undecided hold_tap", event.position);
++    hold_tap->flavor = behavior_hold_tap_flavor(binding->behavior_dev, event.position, cfg->flavor);
+     undecided_hold_tap = hold_tap;
+ 
+     if (is_quick_tap(hold_tap)) {
+diff --git a/app/src/launcher/launcher.c b/app/src/launcher/launcher.c
+index c56aec8..a11298a 100644
+--- a/app/src/launcher/launcher.c
++++ b/app/src/launcher/launcher.c
+@@ -782,11 +782,18 @@ void raw_hid_send(uint8_t *data, uint8_t length) {
+         break;
+     }
+ }
++/* The keyboard keeps its keymap in flash. ORCA_ECHO_KEYMAP_REV comes from the checksum of the
++ * keymap file (see CMakeLists.txt), so a build with another default keymap starts from that
++ * default, and any other build leaves the user's keymap alone. */
+ bool launcher_eeprom_is_valid(void) {
+     char *p = ZMK_BUILDDATE; // e.g. "2024-04-05"
+     uint8_t magic0 = ((p[2] & 0x0F) << 4) | (p[3] & 0x0F);
+     uint8_t magic1 = ((p[5] & 0x0F) << 4) | (p[6] & 0x0F);
+     uint8_t magic2 = ((p[8] & 0x0F) << 4) | (p[9] & 0x0F);
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    magic1 ^= ORCA_ECHO_KEYMAP_REV >> 8;
++    magic2 ^= ORCA_ECHO_KEYMAP_REV & 0xFF;
++#endif
+ 
+     return (eeprom_read_byte(LAUNCHER_EEPROM_MAGIC_ADDR + 0) == magic0 &&
+             eeprom_read_byte(LAUNCHER_EEPROM_MAGIC_ADDR + 1) == magic1 &&
+@@ -800,6 +807,10 @@ void launcher_eeprom_set_valid(bool valid) {
+     uint8_t magic0 = ((p[2] & 0x0F) << 4) | (p[3] & 0x0F);
+     uint8_t magic1 = ((p[5] & 0x0F) << 4) | (p[6] & 0x0F);
+     uint8_t magic2 = ((p[8] & 0x0F) << 4) | (p[9] & 0x0F);
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++    magic1 ^= ORCA_ECHO_KEYMAP_REV >> 8;
++    magic2 ^= ORCA_ECHO_KEYMAP_REV & 0xFF;
++#endif
+ 
+     eeprom_update_byte(LAUNCHER_EEPROM_MAGIC_ADDR + 0, valid ? magic0 : 0xFF);
+     eeprom_update_byte(LAUNCHER_EEPROM_MAGIC_ADDR + 1, valid ? magic1 : 0xFF);
+diff --git a/app/src/launcher/map_keycode.c b/app/src/launcher/map_keycode.c
+index c130222..cdb4b70 100644
+--- a/app/src/launcher/map_keycode.c
++++ b/app/src/launcher/map_keycode.c
+@@ -296,6 +296,11 @@ void set_zmk_keymap(uint8_t layer, uint8_t row, uint8_t column, uint16_t keycode
+         binding.behavior_dev = "layer_tap";
+         binding.param1 = (keycode >> 8) & 0x0f;
+         binding.param2 = keycode & 0xff;
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++        if (binding.param2 >= KC_MS_BTN1 && binding.param2 <= KC_MS_BTN8) {
++            binding.behavior_dev = "layer_tap_mouse";
++        }
++#endif
+         break;
+ 
+     case QK_TO ... QK_TO_MAX:;
+@@ -346,6 +351,11 @@ void set_zmk_keymap(uint8_t layer, uint8_t row, uint8_t column, uint16_t keycode
+         binding.behavior_dev = "mod_tap"; //"&mt";
+         binding.param1 = mod_to_zmk_kc(QK_MODS_GET_MODS(keycode));
+         binding.param2 = QK_MODS_GET_BASIC_KEYCODE(keycode);
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++        if (binding.param2 >= KC_MS_BTN1 && binding.param2 <= KC_MS_BTN8) {
++            binding.behavior_dev = "mod_tap_mouse";
++        }
++#endif
+         break;
+     case QK_MACRO ... QK_MACRO_MAX:
+         binding.behavior_dev = "zm_ma";
+@@ -764,15 +774,19 @@ void generate_launcher_keymaps(void) {
+ 
+                     } else if (memcmp(behavior_dev, "layer_tap", 9) == 0) { //&lt
+ 
+-                        uint8_t layer = binding->param1 & 0x0f;
++                        uint8_t target = binding->param1 & 0x0f;
+                         uint8_t keycode = binding->param2 & 0xff;
+                         gen_launcher_keymaps[layer][row][column] =
+-                            QK_LAYER_TAP | (layer << 8) | (keycode);
++                            QK_LAYER_TAP | (target << 8) | (keycode);
+ 
+                     } else if (memcmp(behavior_dev, "mod_tap", 7) == 0) { //&mt
+ 
+                         uint8_t mod = binding->param1;
+                         uint32_t keycode = binding->param2;
++                        /* A plain key from a keymap file carries the keyboard usage page. */
++                        if (keycode >> 16 == HID_USAGE_KEY) {
++                            keycode &= 0xffff;
++                        }
+                         LOG_DBG("mod_tap,mod:%d,keycode:%x", mod, keycode);
+                         if (mod == RSFT && keycode == RET) {
+                             gen_launcher_keymaps[layer][row][column] = SC_SENT;
+@@ -803,8 +817,8 @@ void generate_launcher_keymaps(void) {
+ 
+                     } else if (memcmp(behavior_dev, "sticky_layer", 12) == 0) { //&sl
+ 
+-                        uint8_t layer = binding->param1 & 0x1f;
+-                        gen_launcher_keymaps[layer][row][column] = QK_ONE_SHOT_LAYER | (layer);
++                        uint8_t target = binding->param1 & 0x1f;
++                        gen_launcher_keymaps[layer][row][column] = QK_ONE_SHOT_LAYER | (target);
+ 
+                     } else if (memcmp(behavior_dev, "sticky_key", 10) == 0) { //&sk
+ 
+@@ -918,12 +932,12 @@ void generate_launcher_keymaps(void) {
+                         }
+ 
+                     } else if (memcmp(behavior_dev, "layer_mod", 2) == 0) {
+-                        uint16_t layer = binding->param1 & 0x0f;
++                        uint16_t target = binding->param1 & 0x0f;
+                         uint8_t mod = binding->param2 & 0xff;
+                         if (mod >= HID_USAGE_KEY_KEYBOARD_LEFTCONTROL &&
+                             mod <= HID_USAGE_KEY_KEYBOARD_RIGHT_GUI)
+                             gen_launcher_keymaps[layer][row][column] =
+-                                QK_LAYER_MOD | (layer << 5) | mod_keycode_to_launcher(mod);
++                                QK_LAYER_MOD | (target << 5) | mod_keycode_to_launcher(mod);
+                         else
+                             gen_launcher_keymaps[layer][row][column] = KC_NO;
+                     } else if (memcmp(behavior_dev, "rgb_ug", 6) == 0) {
+diff --git a/app/src/led/CMakeLists.txt b/app/src/led/CMakeLists.txt
+index c393258..d29599c 100644
+--- a/app/src/led/CMakeLists.txt
++++ b/app/src/led/CMakeLists.txt
+@@ -1,5 +1,8 @@
+ # Copyright (c) 2020 The ZMK Contributors
+ # SPDX-License-Identifier: MIT
+ 
+-target_sources(app PRIVATE leds.c)
++# leds.c is licensed for use with Nordic chips only, and the Orca echo build drives no LEDs.
++if (NOT CONFIG_SHIELD_ORCA_ECHO_RIGHT)
++  target_sources(app PRIVATE leds.c)
++endif()
+ target_sources_ifdef(CONFIG_ENABLE_GPIO_LED app PRIVATE gpio_leds.c)
+diff --git a/app/src/usb.c b/app/src/usb.c
+index 30634f8..2fcce67 100644
+--- a/app/src/usb.c
++++ b/app/src/usb.c
+@@ -157,7 +157,10 @@ int zmk_usb_init(void) {
+     }
+     usb_enable_ret = usb_enable(usb_status_cb);
+     gpio_pin_configure_dt(&detect_usb, GPIO_INPUT);
+-    if (!gpio_pin_get(detect_usb.port, detect_usb.pin)) {
++    /* Orca echo test build: never turn USB off at boot. USB is the only way to
++     * flash the stock image back without opening the case. */
++    if (!IS_ENABLED(CONFIG_SHIELD_ORCA_ECHO_RIGHT) &&
++        !gpio_pin_get(detect_usb.port, detect_usb.pin)) {
+         LOG_ERR("usb is not insert");
+         usb_disable_ret = usb_disable();
+         if (usb_disable_ret != 0) {
+diff --git a/app/west.yml b/app/west.yml
+index 0391514..67a593f 100644
+--- a/app/west.yml
++++ b/app/west.yml
+@@ -3,46 +3,20 @@ manifest:
+     - name: keychron
+       url-base: https://github.com/Keychron
+   projects:
++    # Listed before Zephyr's own entry, which follows a branch.
++    - name: hal_realtek
++      remote: keychron
++      revision: 3c8e0bf787d80bc98c0fe4041f660ee1bf091206 # 2.4G
++      path: modules/hal/realtek
+     - name: zephyr
+       remote: keychron
+-      revision: rtl87x2g
++      revision: 2c11634850f7d6b04e55a253d4506a6e7c8bd673 # rtl87x2g
+       clone-depth: 1
+       import:
+-        name-blocklist:
+-          - ci-tools
+-          - hal_altera
+-          - hal_cypress
+-          - hal_infineon
+-          - hal_microchip
+-          - hal_nxp
+-          - hal_openisa
+-          - hal_silabs
+-          - hal_xtensa
+-          - hal_st
+-          - hal_ti
+-          - hal_ambiq
+-          - hal_atmel
+-          - hal_espressif
+-          - hal_ethos_u
+-          - hal_gigadevice
+-          - hal_intel
+-          - hal_nordic
+-          - hal_nuvoton
+-          - hal_quicklogic
+-          - hal_renesas
+-          - hal_rpi_pico
+-          - hal_telink
+-          - hal_wurthelektronik
+-          - hal_stm32
+-          - cmsis-dsp
+-          - cmsis-nn
+-          - fatfs
+-          - loramac-node
+-          - mcuboot
+-          - mcumgr
+-          - net-tools
+-          - openthread
+-          - edtt
+-          - trusted-firmware-m
++        # Everything else in Zephyr's list is for other chips or unused here.
++        name-allowlist:
++          - cmsis
++          - tinycrypt
++          - lvgl # not compiled, but ZMK reads its Kconfig
+   self:
+     west-commands: scripts/west-commands.yml

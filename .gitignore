@@ -1,0 +1,7 @@
+/.work/
+/out/
+/stock/
+/.venv/
+__pycache__/
+*.bin
+.DS_Store

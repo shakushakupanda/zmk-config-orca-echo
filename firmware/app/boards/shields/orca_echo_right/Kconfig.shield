@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Based on the K3 SE2 shield in Keychron/zmk.
+
+config SHIELD_ORCA_ECHO_RIGHT
+    def_bool $(shields_list_contains,orca_echo_right)
+    select SHIELD_KEYCHRON_V1MAX
+    select ADD_PPT_REPORT_RATE
+    select COL_595_OUTPUT
+    select COL_595_ORCA_ECHO
+    select ADAPATIVE_NKRO
+
+config COL_595_ORCA_ECHO
+    bool
+    help
+      Orca echo wires its 74HC595 to P3_3/P0_4/P1_2 instead of the pins
+      hard-coded for the other Keychron boards.

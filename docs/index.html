@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orca echo Studio</title>
+<style>
+:root{--bg:#111214;--bar:#16181a;--panel:#1a1c1f;--raise:#23262a;--key:#2b2f34;--edge:#3d4248;--body:#1d2023;--ink:#eceef0;--sub:#a0a7ae;--line:#2c3035;--accent:#ef7d69;--on:#1b0d0a;--soft:#3b2420;--hold:#a9b4f5;--ok:#63c99a;--bad:#ff9a8c;color-scheme:dark}
+[data-theme=light]{--bg:#eef0f1;--bar:#fafbfb;--panel:#fff;--raise:#f0f2f3;--key:#fff;--edge:#c3c9ce;--body:#d5dade;--ink:#1b1f22;--sub:#59626a;--line:#dce0e3;--accent:#b93e29;--on:#fff;--soft:#fbe5e0;--hold:#4450a8;--ok:#1c7f52;--bad:#a8281a;color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,"Hiragino Sans","Noto Sans JP",system-ui,sans-serif}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:6px 12px}
+button:hover:not(:disabled){border-color:var(--sub)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+h2,h3{margin:0;font-size:14px}
+p{margin:0}
+.note{color:var(--sub);font-size:12.5px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:9px 18px;background:var(--bar);border-bottom:1px solid var(--line)}
+h1{font-size:15px;margin:0 6px 0 0}
+.state{display:flex;align-items:center;gap:7px;color:var(--sub);font-size:12.5px}
+.state i{width:8px;height:8px;border-radius:50%;background:var(--sub)}
+.state.on i{background:var(--ok)}
+.state.half i{background:var(--bad)}
+.push{margin-left:auto}
+.seg{display:inline-flex;background:var(--raise);border:1px solid var(--line);border-radius:9px;padding:2px}
+.seg button{border:0;background:none;padding:4px 12px;border-radius:7px;color:var(--sub)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+#app{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:calc(100vh - 53px)}
+aside{background:var(--bar);border-right:1px solid var(--line);padding:16px 10px}
+aside h2{padding:0 8px 8px;color:var(--sub);font-size:12.5px}
+.layer{display:grid;grid-template-columns:12px 1fr auto auto;align-items:center;gap:9px;width:100%;padding:7px 9px;margin-bottom:2px;text-align:left;background:none;border-color:transparent}
+.layer[aria-pressed=true]{background:var(--raise);border-color:var(--line);font-weight:600}
+.layer .dot{width:11px;height:11px;border-radius:50%;background:var(--c)}
+.layer .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layer.empty .name{color:var(--sub);font-weight:400}
+.layer .live{font-size:11px;color:var(--ok)}
+.layer .num{color:var(--sub);font-variant-numeric:tabular-nums}
+aside .foot{padding:12px 8px 0;margin-top:10px;border-top:1px solid var(--line);display:grid;gap:9px}
+aside label.line{display:flex;gap:8px;align-items:center}
+main{padding:14px 22px 40px;min-width:0}
+.title{display:flex;align-items:center;gap:10px;max-width:980px;margin:0 auto 8px}
+.title .dot{width:12px;height:12px;border-radius:50%;background:var(--c)}
+.title h2{font-size:16px}
+.title button{padding:3px 10px;font-size:12.5px}
+.scroller{overflow-x:auto}
+#board{position:relative;max-width:980px;min-width:680px;margin:0 auto;aspect-ratio:1302/492;container-type:inline-size}
+#board svg{position:absolute;inset:0;width:100%;height:100%}
+#board path{fill:var(--body);stroke:var(--line);stroke-width:2}
+.cap{position:absolute;transform:translate(-50%,-50%) rotate(var(--r,0deg));width:5.75%;height:15.2%;padding:0;border-radius:.75cqw;background:var(--key);border:1px solid var(--edge);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.12;font-size:1.5cqw;overflow:hidden}
+.cap b{font-weight:500;max-width:100%;padding:0 2px;text-align:center;word-break:keep-all;overflow-wrap:anywhere}
+.cap.long b{font-size:1.08cqw}
+.cap .h{font-size:1.02cqw;color:var(--hold);margin-top:.25cqw;white-space:nowrap}
+.cap.through{background:transparent;border-style:dashed;color:var(--sub)}
+.cap.through b{opacity:.72}
+.cap.none{background:transparent;color:var(--sub)}
+.cap.lay{background:color-mix(in srgb,var(--c) 34%,var(--key));border-color:var(--c)}
+.cap.pad{border-radius:2cqw}
+.cap.pad .h{color:var(--sub)}
+.cap[aria-pressed=true]{outline:3px solid var(--accent);outline-offset:1px;z-index:2}
+.cap.down{background:var(--accent);color:var(--on);border-color:var(--accent);opacity:1}
+.cap.down *{color:var(--on);opacity:1}
+.part{position:absolute;transform:translate(-50%,-50%) rotate(var(--r,0deg));padding:0;border:2px solid var(--edge);background:var(--raise);font-size:1.02cqw;color:var(--sub);display:grid;place-items:center}
+.part.ball{width:5.6%;aspect-ratio:1;border-radius:50%}
+.part.wheel{width:3.6%;height:17%;border-radius:.8cqw;background:repeating-linear-gradient(0deg,var(--raise) 0 .5cqw,var(--edge) .5cqw .62cqw)}
+#try{display:block;width:100%;max-width:560px;margin:10px auto 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px}
+.card{max-width:1080px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.tabs{display:flex;overflow-x:auto;border-bottom:1px solid var(--line);padding:0 8px}
+.tabs button{background:none;border:0;border-radius:0;border-bottom:2px solid transparent;padding:11px 16px;color:var(--sub);white-space:nowrap}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+.pane{padding:16px 18px 20px}
+.edit{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px}
+.slot{display:grid;gap:1px;width:100%;text-align:left;padding:10px 13px;margin-bottom:8px}
+.slot span{color:var(--sub);font-size:12px}
+.slot strong{font-size:17px;font-weight:600;overflow-wrap:anywhere}
+.slot[aria-pressed=true]{border-color:var(--accent);background:var(--soft)}
+.row{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-bottom:11px}
+.row>.lab{color:var(--sub);font-size:12.5px;margin-right:3px}
+.chip{padding:4px 11px}
+.chip[aria-pressed=true],.pick[aria-pressed=true]{background:var(--soft);border-color:var(--accent);font-weight:600}
+.pick{min-width:46px;min-height:38px;padding:4px 10px}
+.grid{display:flex;flex-wrap:wrap;gap:6px}
+.kb{overflow-x:auto;padding-bottom:4px}
+.kb>div{display:flex;gap:4px;margin-bottom:4px;min-width:660px}
+.kb button{flex:var(--w,1) 1 0;min-width:0;height:36px;padding:0 2px;font-size:12.5px;line-height:1.1;overflow:hidden;white-space:nowrap}
+.kb button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+.kb span{flex:var(--w,1) 1 0}
+.kb small{color:var(--sub);margin-right:3px;font-size:11px}
+.kb button[aria-pressed=true] small{color:inherit}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
+.set{border:1px solid var(--line);border-radius:10px;padding:13px 15px;display:grid;grid-template-columns:1fr auto;gap:3px 14px;align-items:center;align-content:start}
+.set .note,.set input[type=range],.set .radios,.set .wide{grid-column:1/3}
+.set output{color:var(--accent);font-variant-numeric:tabular-nums;font-weight:600}
+.set input[type=range]{width:100%;margin:6px 0 0;accent-color:var(--accent)}
+.set h3{font-weight:600}
+input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+.sw{appearance:none;width:40px!important;height:23px!important;border-radius:12px;background:var(--edge);position:relative;cursor:pointer;margin:0}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .12s}
+.sw:checked{background:var(--accent)}.sw:checked::after{left:20px}
+select,input[type=text]{background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.radios{display:grid;gap:6px;margin-top:8px}
+.radios.across{grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}
+.radios button{text-align:left;padding:8px 12px;display:grid;align-content:start}
+.radios button[aria-pressed=true]{background:var(--soft);border-color:var(--accent)}
+.radios code{color:var(--sub);font-size:11.5px}
+.set .radios .note{grid-column:auto}
+.radios .note{line-height:1.45}
+#welcome{max-width:560px;margin:9vh auto;padding:26px 30px}
+#welcome h2{font-size:18px}
+#welcome ol{padding-left:1.4em;margin:12px 0 18px}
+#welcome li{margin:5px 0}
+#message{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);max-width:90vw;background:var(--ink);color:var(--bg);padding:9px 18px;border-radius:9px;z-index:9}
+#message.bad{background:var(--bad);color:var(--bg)}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);width:min(430px,92vw);padding:20px 22px}
+#flash{width:min(520px,94vw)}
+#flash progress{width:100%;height:12px;margin-top:14px;accent-color:var(--accent)}
+#flashText.bad{color:var(--bad)}
+dialog input{width:100%;margin-top:12px}
+dialog::backdrop{background:#0008}
+dialog .row{justify-content:flex-end;margin:16px 0 0}
+@media(max-width:900px){#app{grid-template-columns:minmax(0,1fr)}aside{border-right:0;border-bottom:1px solid var(--line);padding:10px}aside h2,aside .foot{display:none}#layers{display:flex;overflow-x:auto}.layer{width:auto;flex:none}.edit{grid-template-columns:minmax(0,1fr)}.edit .slots{display:flex;gap:8px}main{padding:12px}.two{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.sw::after{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Orca echo Studio</h1>
+  <span id="state" class="state" role="status"><i></i><span>未接続</span></span>
+  <span class="push"></span>
+  <span id="tools" class="row" style="margin:0" hidden>
+    <span class="seg" role="group" aria-label="パソコン側のキー配列"><button data-legend="jis">JIS</button><button data-legend="us">US</button></span>
+    <button id="undo">元に戻す</button>
+    <button id="redo">やり直す</button>
+    <button id="export">書き出す</button>
+    <button id="import">読み込む</button>
+    <button id="disconnect">切断</button>
+  </span>
+  <button id="theme" aria-label="明るさを切り替える">明暗</button>
+</header>
+
+<section id="welcome" class="card">
+  <h2>キーボードをつないでください</h2>
+  <ol>
+    <li>Orca echoの右手をUSBケーブルでつなぐ</li>
+    <li>Keychron Launcherを開いていたら閉じる</li>
+    <li>「接続する」を押し、「Orca echo test」を選ぶ</li>
+  </ol>
+  <button id="connect" class="primary">接続する</button>
+  <button id="flashFirst">ファームを書き込む</button>
+  <p id="support" class="note" style="margin-top:14px">自作ファーム専用です。変更はすぐ反映され、キーボードに保存されます。</p>
+</section>
+
+<div id="app" hidden>
+  <aside>
+    <h2>レイヤー</h2>
+    <div id="layers"></div>
+    <div class="foot">
+      <label class="line"><input type="checkbox" id="follow"> 使用中を自動表示</label>
+      <button id="reset">キーを初期値に戻す</button>
+      <button id="flashOpen">ファームを書き込む</button>
+    </div>
+  </aside>
+  <main>
+    <div class="title"><span class="dot"></span><h2 id="layerName"></h2><button id="rename">名前を変える</button><span class="note" id="layerNote"></span></div>
+    <div class="scroller"><div id="board"></div></div>
+    <input id="try" type="text" placeholder="ここで試し打ちできます" aria-label="試し打ち" autocomplete="off" spellcheck="false">
+    <div class="card">
+      <div class="tabs" role="tablist" id="tabs">
+        <button role="tab" data-tab="key">キー</button>
+        <button role="tab" data-tab="holding">長押しの判定</button>
+        <button role="tab" data-tab="ball">トラックボール</button>
+        <button role="tab" data-tab="pads">パッドとホイール</button>
+      </div>
+      <div class="pane" id="key"></div>
+      <div class="pane" id="holding" hidden></div>
+      <div class="pane" id="ball" hidden></div>
+      <div class="pane" id="pads" hidden></div>
+    </div>
+  </main>
+</div>
+
+<dialog id="flash" aria-labelledby="flashTitle">
+  <h2 id="flashTitle">ファームを書き込む</h2>
+  <p class="note" style="margin:4px 0 12px">右手だけをUSBで直接つなぎ、Launcherは閉じてください。書き換えるのは右手のメインのマイコンだけです。</p>
+  <button id="flashPick">ファイルを選ぶ（.bin）</button>
+  <div id="flashInfo" class="set" style="margin-top:10px" hidden></div>
+  <progress id="flashBar" max="1" value="0" hidden></progress>
+  <p id="flashText" role="status" style="margin-top:10px"></p>
+  <div class="row"><button id="flashClose">閉じる</button><button id="flashGo" class="primary" hidden></button></div>
+</dialog>
+<input id="bin" type="file" accept=".bin" hidden>
+<input id="file" type="file" accept=".json,application/json" hidden>
+<div id="message" role="alert" hidden></div>
+<dialog id="ask"><form method="dialog"><p id="askText"></p><input id="askInput" type="text" maxlength="16" hidden><div class="row"><button value="no" type="button" id="askNo">やめる</button><button value="yes" class="primary" id="askYes"></button></div></form></dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+function el(tag, props = {}, ...kids) { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k != null)); return n; }
+const button = (text, onclick, pressed, className = "") => {
+  const b = el("button", {type: "button", onclick, className}, text);
+  if (pressed !== undefined) b.setAttribute("aria-pressed", !!pressed);
+  return b;
+};
+const range = (a, b) => Array.from({length: b - a + 1}, (_, i) => a + i);
+const store = {get(k, d) { try { return JSON.parse(localStorage.getItem("orca." + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem("orca." + k, JSON.stringify(v)); } catch { /* storage may be off */ } }};
+
+/* ---------- physical layout: centres in the units of the outline below ---------- */
+const COLS = 14, KEYS = 56, LAYER_BYTES = KEYS * 2;
+const ABSENT = new Set([20, 21, 48, 49, 50]);
+const PAD_L = 6, PAD_R = 7;
+const COLUMN_X = [350, 432, 514, 596, 678, 760, 842, 1006, 1088, 1170, 1252, 1334, 1416, 1498];
+const COLUMN_Y = [261, 261, 240, 219, 240, 248, 248, 253, 253, 240, 219, 240, 261, 261];
+const VIEW = {x: 273, y: 140, w: 1302, h: 492};
+const OUTLINE = ["M293 150H899Q909 150 909 160V470L878 612Q875 622 865 620L690 585 293 582Q283 582 283 572V160Q283 150 293 150Z",
+  "M948 150H1555Q1565 150 1565 160V572Q1565 582 1555 582L1180 585 995 620Q985 622 982 612L938 470V160Q938 150 948 150Z"];
+function place(p) {
+  if (p === PAD_L) return {x: 842, y: 290, tall: true};
+  if (p === PAD_R) return {x: 1006, y: 295, tall: true};
+  if (p === 47) return {x: 775, y: 512, turn: 15};
+  return {x: COLUMN_X[p % COLS], y: COLUMN_Y[p % COLS] + 84 * Math.floor(p / COLS)};
+}
+function put(node, {x, y, turn}) {
+  node.style.left = (x - VIEW.x) / VIEW.w * 100 + "%"; node.style.top = (y - VIEW.y) / VIEW.h * 100 + "%";
+  if (turn) node.style.setProperty("--r", turn + "deg");
+  return node;
+}
+const COLORS = ["#d99a5b", "#5aa9ef", "#58bd76", "#d8bd3f", "#ea76b0", "#a183f0", "#ee7768", "#46bdb9", "#9fb14a", "#7f94ff", "#c98a8a", "#8fa3ad"];
+const color = l => COLORS[l % COLORS.length];
+
+/* ---------- key codes ---------- */
+let legend = store.get("legend", "jis");
+const PAIRS = {
+  us: {0x1e:"1!",0x1f:"2@",0x20:"3#",0x21:"4$",0x22:"5%",0x23:"6^",0x24:"7&",0x25:"8*",0x26:"9(",0x27:"0)",0x2d:"-_",0x2e:"=+",0x2f:"[{",0x30:"]}",0x31:"\\|",0x33:";:",0x34:"'\"",0x35:"`~",0x36:",<",0x37:".>",0x38:"/?"},
+  jis: {0x1e:"1!",0x1f:"2\"",0x20:"3#",0x21:"4$",0x22:"5%",0x23:"6&",0x24:"7'",0x25:"8(",0x26:"9)",0x27:"0",0x2d:"-=",0x2e:"^~",0x2f:"@`",0x30:"[{",0x31:"]}",0x33:";+",0x34:":*",0x36:",<",0x37:".>",0x38:"/?",0x87:"\\_",0x89:"¥|"}};
+const NAMES = {0x28:"Enter",0x29:"Esc",0x2a:"Back space",0x2b:"Tab",0x2c:"Space",0x35:"半角/全角",0x39:"Caps",0x46:"Print Screen",0x47:"Scroll Lock",0x48:"Pause",0x49:"Insert",0x4a:"Home",0x4b:"Page Up",0x4c:"Delete",0x4d:"End",0x4e:"Page Down",0x4f:"→",0x50:"←",0x51:"↓",0x52:"↑",
+  0x53:"Num Lock",0x54:"Num /",0x55:"Num *",0x56:"Num -",0x57:"Num +",0x58:"Num Enter",0x62:"Num 0",0x63:"Num .",0x65:"Menu",0x87:"INT1",0x89:"INT3",0x88:"カナ",0x8a:"変換",0x8b:"無変換",0x90:"かな",0x91:"英数",
+  0xa6:"スリープ",0xa8:"消音",0xa9:"音量 +",0xaa:"音量 −",0xab:"次の曲",0xac:"前の曲",0xad:"停止",0xae:"再生 停止",0xb6:"ページ戻る",0xb7:"ページ進む",0xb9:"再読込",0xbd:"明るさ +",0xbe:"明るさ −",0xc1:"Mission Control",0xc2:"Launch pad",
+  0xd1:"左クリック",0xd2:"右クリック",0xd3:"中クリック",0xd4:"マウス 戻る",0xd5:"マウス 進む",0xd9:"スクロール ↑",0xda:"スクロール ↓",0xdb:"スクロール ←",0xdc:"スクロール →",
+  0xe0:"Ctrl",0xe1:"Shift",0xe2:"Alt",0xe3:"Win/Cmd",0xe4:"右Ctrl",0xe5:"右Shift",0xe6:"右Alt",0xe7:"右Win/Cmd"};
+range(0, 25).forEach(i => NAMES[4 + i] = String.fromCharCode(65 + i));
+range(0, 11).forEach(i => { NAMES[0x3a + i] = "F" + (i + 1); NAMES[0x68 + i] = "F" + (i + 13); });
+range(1, 9).forEach(i => NAMES[0x58 + i] = "Num " + i);
+const CAP_TEXT = {"Back space": "BS", "Delete": "Del", "Insert": "Ins", "左クリック": "左 クリック", "右クリック": "右 クリック", "中クリック": "中 クリック", "半角/全角": "半/全", "Win/Cmd": "Win"};
+const MODS = [[1, "Ctrl"], [2, "Shift"], [4, "Alt"], [8, "Win/Cmd"]];
+const LAYER_KINDS = [[0x5220, "押している間だけ", "押す間"], [0x5260, "押すたびに切り替え", "切替"], [0x5280, "次の1キーだけ", "次の1キー"], [0x5200, "移動したままにする", "移動"]];
+const pair = c => PAIRS[legend][c];
+const keyName = c => c === 0 ? "なし" : pair(c)?.[0] || NAMES[c] || "0x" + c.toString(16);
+const modNames = m => MODS.filter(([bit]) => m & bit).map(([, n]) => (m & 16 ? "右" : "") + n).join("+");
+const isPlain = c => c >= 4 && c <= 0xa4;            // may carry modifiers or a hold action
+const isClick = c => c >= 0xd1 && c <= 0xd5;
+const mayHold = c => isPlain(c) || isClick(c) && clickHold;
+
+/** Split a 16-bit code into what a tap and a hold do. */
+function parse(code) {
+  const low = code & 0xff, high = code >> 8;
+  if (code < 0x100) return {kind: code === 1 ? "through" : code === 0 ? "none" : "key", tap: code, mods: 0, hold: 0};
+  if (code < 0x2000) return {kind: "key", tap: low, mods: high, hold: 0};
+  if (code < 0x5000) return {kind: "key", tap: low, mods: 0, hold: code & 0xff00};
+  const layerKind = LAYER_KINDS.find(([base]) => code >= base && code < base + 32);
+  return layerKind ? {kind: "layer", layer: code & 31, layerKind, hold: 0} : {kind: "other", hold: 0};
+}
+const holdName = h => !h ? "なし" : h < 0x4000 ? modNames(h >> 8 & 31) : layerName(h >> 8 & 15);
+function tapName(p, code) {
+  if (p.kind === "none") return "なし";
+  if (p.kind === "through") return "下のレイヤーと同じ";
+  if (p.kind === "layer") return layerName(p.layer);
+  if (p.kind === "other") return "0x" + code.toString(16);
+  if ((p.mods & 15) === 2 && pair(p.tap)?.[1]) return pair(p.tap)[1];
+  return (p.mods ? modNames(p.mods) + "+" : "") + keyName(p.tap);
+}
+function describe(code) { const p = parse(code); return tapName(p, code) + (p.kind === "layer" ? `（${p.layerKind[1]}）` : "") + (p.hold ? `、長押しで${holdName(p.hold)}` : ""); }
+
+/* ---------- device ---------- */
+const ORCA = {vendorId: 0x3434, productId: 0x048d};
+const isOrca = d => d.vendorId === ORCA.vendorId && d.productId === ORCA.productId;
+const hasPage = (d, page) => d.collections.some(c => c.usagePage === page);
+let device = null, waiting = null, chain = Promise.resolve();
+const LOST = "キーボードから応答がありません。USBを挿し直して、もう一度接続してください。";
+function request(bytes) {
+  const run = () => new Promise((resolve, reject) => {
+    if (!device) return reject(new Error("キーボードが接続されていません。"));
+    const out = new Uint8Array(32); out.set(bytes);
+    const timer = setTimeout(() => { waiting = null; reject(new Error(LOST)); }, 1500);
+    waiting = reply => { if (reply[0] !== bytes[0] && reply[0] !== 0xff) return; clearTimeout(timer); waiting = null; resolve(reply); };
+    device.sendReport(0, out).catch(e => { clearTimeout(timer); waiting = null; reject(e); });
+  });
+  const result = chain.then(run); chain = result.catch(() => {}); return result;
+}
+const onReport = e => waiting?.(new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
+
+const OLD_SETTINGS = [11, 19];                       // sizes used by earlier firmware and files
+const F = {cpi: 1, angle: 2, speedR: 3, speedL: 4, flags: 5, scrollLayer: 6, scrollStep: 7, mouseLayer: 8, timeout: 9, threshold: 10, modFlavor: 11, modTerm: 12, layerFlavor: 13, layerTerm: 14, quick: 15, idle: 16, wheelUp: 17, wheelDown: 18, scrollLayer2: 19, modQuick: 20};
+const SIZE = {2: 19, 3: 21};                        // settings bytes by version
+const MONA2 = ["WIN", "MAC", "NUM_W", "NUM_M", "MOUSE_W", "MOUSE_M", "SCRL_W", "SCRL_M", "FN_W", "FN_M", "BLE_W", "BLE_M"];
+let layers = [], names = [], layer = 0, selected = null, slot = "tap", tab = "key", group = "keyboard", mods = 0;
+let clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
+const paired = () => layers.length === MONA2.length;   // even layers sit on WIN, odd ones on MAC
+const layerName = l => names[l] || (paired() ? MONA2[l] : l === 0 ? "ベース" : l <= 2 ? "Fn" + l : "レイヤー" + l);
+
+async function open(found) {
+  if (!/test/.test(found.productName)) throw new Error("純正ファームのようです。この画面は自作ファーム専用なので、何も送らずに止めました。");
+  if (!found.opened) await found.open();
+  device = found; device.addEventListener("inputreport", onReport);
+  try { await load(); } catch (e) { await close(); throw e; }
+  $("welcome").hidden = true; $("app").hidden = $("tools").hidden = false;
+  refreshState(); timers = [setInterval(refreshState, 3000)];
+  if (config) watchKeys(device);
+}
+async function close() {
+  timers.forEach(clearInterval); timers = [];
+  const old = device; device = null;
+  if (old) { old.removeEventListener("inputreport", onReport); if (old.opened) await old.close().catch(() => {}); }
+  $("welcome").hidden = false; $("app").hidden = $("tools").hidden = true; setState("", "未接続");
+}
+async function load() {
+  const count = (await request([0x11]))[1];
+  if (count < 1 || count > 32) throw new Error("レイヤー数を読み取れませんでした。");
+  const bytes = new Uint8Array(count * LAYER_BYTES);
+  for (let at = 0; at < bytes.length; at += 28) {
+    const size = Math.min(28, bytes.length - at);
+    bytes.set((await request([0x12, at >> 8, at & 255, size])).subarray(4, 4 + size), at);
+  }
+  layers = range(0, count - 1).map(l => range(0, KEYS - 1).map(p => bytes[l * LAYER_BYTES + p * 2] << 8 | bytes[l * LAYER_BYTES + p * 2 + 1]));
+  names = store.get("names" + count, []);
+  layer = Math.min(layer, count - 1); past = []; future = []; pressed = new Set(); active = 1;
+  const r = await request([0xd4]);
+  config = r[0] === 0xd4 && r[1] === 1 && SIZE[r[2]] ? r.slice(2, 2 + SIZE[r[2]]) : null;
+  clickHold = !!config && !!(r[31] & 1);
+  flavors = Array(KEYS).fill(0);
+  if (config) for (const from of [0, 28]) { const f = await request([0xd8, from]); for (let i = 0; i < 28; i++) flavors[from + i] = f[4 + i]; }
+  render();
+}
+function setState(kind, text) { $("state").className = "state " + kind; $("state").lastElementChild.textContent = text; }
+async function refreshState() {
+  if (!device || flashing) return;
+  try { const r = await request([0xd2]); const left = r[0] !== 0xd2 || r[2] & 1; setState(left ? "on" : "half", left ? "左右とも接続中" : "左手が未接続"); } catch { /* reported by the disconnect event */ }
+}
+/* Light up keys as they are pressed. */
+async function watchKeys(mine) {
+  while (device === mine) {
+    await new Promise(r => setTimeout(r, document.hidden ? 1000 : 60));
+    if (document.hidden || flashing || device !== mine) continue;
+    try {
+      const r = await request([0xd7]);
+      const now = new Set(range(0, KEYS - 1).filter(p => r[1 + (p >> 3)] >> (p & 7) & 1)), on = r[8] | r[9] << 8;
+      const changed = now.size !== pressed.size || [...now].some(p => !pressed.has(p));
+      if (changed) { pressed = now; $("board").querySelectorAll(".cap").forEach(c => c.classList.toggle("down", now.has(+c.dataset.p))); }
+      if (on !== active) {
+        active = on;
+        const top = 31 - Math.clz32(on | 1);
+        if ($("follow").checked && top < layers.length && top !== layer) { layer = top; render(); } else renderLayers();
+      }
+    } catch { /* one missed reading is harmless */ }
+  }
+}
+
+/* ---------- changing keys ---------- */
+async function writeKey(l, p, code) {
+  const r = await request([0x05, l, Math.floor(p / COLS), p % COLS, code >> 8, code & 255]);
+  if (r[0] !== 0x05) throw new Error("キーを書き込めませんでした。");
+  layers[l][p] = code;
+}
+/** Each change is [layer, position, code]; returns how many keys differ. */
+async function apply(changes, history = past) {
+  const back = [];
+  try {
+    for (const [l, p, code] of changes) if (layers[l][p] !== code) { const old = layers[l][p]; await writeKey(l, p, code); back.unshift([l, p, old]); }
+  } finally { if (back.length) history.push(back); render(); }
+  return back.length;
+}
+async function assign(code) {
+  if (await apply([[layer, selected, code]])) { future = []; render(); say(describe(code) + " に変更しました"); }
+}
+async function step(from, to, text) {
+  const changes = from.pop(); if (!changes) return;
+  layer = changes[0][0]; await apply(changes, to); say(text);
+}
+
+/* ---------- drawing: layers and board ---------- */
+function render() { renderLayers(); renderBoard(); renderPane(); $("undo").disabled = !past.length; $("redo").disabled = !future.length;
+  document.querySelectorAll("[data-legend]").forEach(b => b.setAttribute("aria-pressed", b.dataset.legend === legend)); }
+function renderLayers() {
+  $("layers").replaceChildren(...layers.map((keys, l) => {
+    const used = keys.some((c, p) => c > 1 && !ABSENT.has(p));
+    const b = button("", () => { layer = l; render(); }, l === layer, "layer" + (used ? "" : " empty"));
+    b.style.setProperty("--c", color(l));
+    b.append(el("span", {className: "dot"}), el("span", {className: "name", textContent: layerName(l)}), el("span", {className: "live", textContent: config && active >> l & 1 ? "使用中" : ""}), el("span", {className: "num", textContent: l}));
+    return b;
+  }));
+  const title = $("layerName"); title.textContent = layerName(layer); title.parentNode.style.setProperty("--c", color(layer));
+  const uses = [];
+  if (paired() && layer === 0) uses.push("「/」を長押ししながら、YでWIN用、UでMAC用に切り替わります");
+  if (config && layer && (config[F.scrollLayer] === layer || config[F.scrollLayer2] === layer)) uses.push("この間、ボールはスクロールになります");
+  if (config && layer && config[F.mouseLayer] === layer) uses.push("ボールを動かすと自動で入ります");
+  $("layerNote").textContent = uses.join("。") || (layer ? "破線のキーは、下のレイヤーと同じ動きをします" : "");
+}
+function renderBoard() {
+  const focus = document.activeElement?.dataset?.p, nodes = [];
+  const svg = el("template"); svg.innerHTML = `<svg viewBox="${VIEW.x} ${VIEW.y} ${VIEW.w} ${VIEW.h}" aria-hidden="true">${OUTLINE.map(d => `<path d="${d}"/>`).join("")}</svg>`;
+  nodes.push(svg.content.firstChild);
+  for (let p = 0; p < KEYS; p++) {
+    if (ABSENT.has(p)) continue;
+    const code = layers[layer][p], own = parse(code), where = place(p), pad = p === PAD_L || p === PAD_R;
+    const base = paired() && layer % 2 && layer > 1 && layers[1][p] !== 1 ? 1 : 0;       // what a see-through key falls back to
+    const shown = own.kind === "through" ? parse(layers[base][p]) : own, shownCode = own.kind === "through" ? layers[base][p] : code;
+    const text = shown.kind === "none" ? "" : shown.kind === "through" ? "▽" : tapName(shown, shownCode);
+    const below = shown.hold ? holdName(shown.hold) : shown.kind === "layer" ? shown.layerKind[2] : pad ? "タップ" : "";
+    const b = button("", () => { selected = p; tab = "key"; const now = parse(layers[layer][p]); mods = now.mods || 0; slot = "tap"; group = groupOf(now); render(); }, p === selected, "cap");
+    b.append(el("b", {textContent: CAP_TEXT[text] || text})); if (below) b.append(el("span", {className: "h", textContent: below}));
+    b.dataset.p = p; b.classList.toggle("long", (CAP_TEXT[text] || text).length > 4); b.classList.toggle("through", own.kind === "through"); b.classList.toggle("none", own.kind === "none");
+    b.classList.toggle("pad", pad); b.classList.toggle("down", pressed.has(p));
+    if (own.kind === "layer" || own.hold >= 0x4000) { b.classList.add("lay"); b.style.setProperty("--c", color(own.kind === "layer" ? own.layer : own.hold >> 8 & 15)); }
+    if (where.tall) b.style.height = "32.5%";
+    b.setAttribute("aria-label", (pad ? (p === PAD_L ? "左" : "右") + "パッドのタップ、" : "") + describe(code));
+    nodes.push(put(b, where));
+  }
+  const part = (cls, where, label, to) => { const b = button(cls === "ball" ? "ボール" : "", () => { tab = to; renderPane(); }, undefined, "part " + cls); b.title = label; b.setAttribute("aria-label", label); return put(b, where); };
+  nodes.push(part("ball", {x: 1040, y: 522}, "トラックボールの設定", "ball"), part("wheel", {x: 847, y: 512, turn: 15}, "ホイールの設定", "pads"));
+  $("board").replaceChildren(...nodes);
+  if (focus) $("board").querySelector(`[data-p="${focus}"]`)?.focus({preventScroll: true});
+}
+
+/* ---------- key pane ---------- */
+const KEYBOARD = {
+  jis: [[0x35, ...range(0x1e, 0x27), 0x2d, 0x2e, 0x89, [0x2a, 1.4], 0x49, 0x4a, 0x4b],
+        [[0x2b, 1.4], 20, 26, 8, 21, 23, 28, 24, 12, 18, 19, 0x2f, 0x30, [0x28, 2], 0x4c, 0x4d, 0x4e],
+        [[0x39, 1.7], 4, 22, 7, 9, 10, 11, 13, 14, 15, 0x33, 0x34, 0x31, [null, 1.7], null, null, null],
+        [[0xe1, 2.1], 29, 27, 6, 25, 5, 17, 16, 0x36, 0x37, 0x38, 0x87, [0xe5, 2.3], null, 0x52, null],
+        [[0xe0, 1.2], [0xe3, 1.4], [0xe2, 1.2], [0x8b, 1.3], [0x2c, 3], [0x8a, 1.2], [0x88, 1.2], [0xe6, 1.2], [0xe4, 1.2], 0x91, 0x90, [null, .5], 0x50, 0x51, 0x4f]],
+  us: [[0x35, ...range(0x1e, 0x27), 0x2d, 0x2e, [0x2a, 2.4], 0x49, 0x4a, 0x4b],
+       [[0x2b, 1.4], 20, 26, 8, 21, 23, 28, 24, 12, 18, 19, 0x2f, 0x30, [0x31, 2], 0x4c, 0x4d, 0x4e],
+       [[0x39, 1.7], 4, 22, 7, 9, 10, 11, 13, 14, 15, 0x33, 0x34, [0x28, 2.7], null, null, null],
+       [[0xe1, 2.1], 29, 27, 6, 25, 5, 17, 16, 0x36, 0x37, 0x38, [0xe5, 3.3], null, 0x52, null],
+       [[0xe0, 1.4], [0xe2, 1.4], [0xe3, 1.4], [0x2c, 5], [0xe7, 1.4], [0xe6, 1.4], [0xe4, 1.2], 0x91, 0x90, [null, .5], 0x50, 0x51, 0x4f]]};
+const FUNCTION_ROW = [0x29, ...range(0x3a, 0x45), [0x46, 1.4], [0x47, 1.4], [0x48, 1.4]];
+const GROUPS = [["keyboard", "キーボード"], ["symbol", "記号"], ["layer", "レイヤー"], ["mouse", "マウス"], ["media", "音量・メディア"], ["more", "テンキー・F13〜"], ["off", "なし・下と同じ"]];
+const LISTS = {mouse: [0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd9, 0xda, 0xdb, 0xdc], media: [0xa8, 0xaa, 0xa9, 0xac, 0xae, 0xab, 0xad, 0xbe, 0xbd, 0xb6, 0xb7, 0xb9, 0xc1, 0xc2, 0xa6], more: [...range(0x59, 0x61), 0x62, 0x63, 0x54, 0x55, 0x56, 0x57, 0x58, 0x53, 0x65, ...range(0x68, 0x73)]};
+function groupOf(p) {
+  if (p.kind === "layer") return "layer";
+  if (p.kind === "none") return "off";
+  if (p.kind === "key") for (const g of Object.keys(LISTS)) if (LISTS[g].includes(p.tap)) return g;
+  return "keyboard";
+}
+const FLAVORS = [
+  ["hold-preferred", "すぐ長押し", "他のキーを押した瞬間に長押しになります。Shiftなどが速く効きますが、速く打つと誤爆しやすくなります。"],
+  ["balanced", "ほどほど", "他のキーを押して離すと長押しになります。速さと誤爆しにくさの中間です。"],
+  ["tap-preferred", "文字を優先", "判定時間が過ぎるまで長押しになりません。誤爆しにくい反面、待つ必要があります。"],
+  ["tap-unless-interrupted", "組み合わせだけ", "他のキーと組み合わせたときだけ長押しになります。単独で長く押しても文字が出ます。"]];
+const NEED = "この設定には、テスト版6以降のファームが必要です。キーの割り当ては今のファームでも変えられます。";
+function renderPane() {
+  for (const b of $("tabs").children) { const on = b.dataset.tab === tab; b.setAttribute("aria-selected", on); $(b.dataset.tab).hidden = !on; }
+  if (tab === "key") return renderKey();
+  if (!config) return $(tab).replaceChildren(el("p", {textContent: NEED}));
+  ({holding: renderHolding, ball: renderBall, pads: renderPads})[tab]();
+}
+function renderKey() {
+  if (selected === null) return $("key").replaceChildren(el("p", {className: "note", textContent: "上の図で、変えたいキーを選んでください。"}));
+  const code = layers[layer][selected], now = parse(code), isPad = selected === PAD_L || selected === PAD_R, canHold = now.kind === "key" && mayHold(now.tap) && !now.mods && !isPad;
+  if (slot === "hold" && !canHold) slot = "tap";
+  const slotButton = (id, label, text, enabled = true) => { const b = button("", () => { slot = id; renderPane(); }, slot === id, "slot"); b.append(el("span", {textContent: label}), el("strong", {textContent: text})); b.disabled = !enabled; return b; };
+  const left = el("div", {className: "slots"},
+    slotButton("tap", now.kind === "layer" ? now.layerKind[1] : "短く押すと", tapName(now, code)),
+    slotButton("hold", "長押しすると", holdName(now.hold), canHold));
+  if (!canHold && !isPad && now.kind === "key") left.append(el("p", {className: "note", textContent: now.mods ? "修飾キー付きの割り当てには、長押しを付けられません。" : isClick(now.tap) ? "クリックに長押しを付けるには、テスト版9以降のファームが必要です。" : "長押しは、文字や記号、クリックのキーに付けられます。"}));
+  if (isPad) left.append(el("p", {className: "note", textContent: "パッドを短くタップしたときの動きです。タップは一瞬なので、長押しは付けられません。"}));
+  $("key").replaceChildren(el("div", {className: "edit"}, left, el("div", {}, ...(slot === "hold" ? holdChoices(now) : tapChoices(code, now)))));
+}
+function keyButton(c, now, wide) {
+  const shift = (mods & 15) === 2, both = pair(c), text = shift && both?.[1] ? both[1] : keyName(c);
+  const hold = now.hold && isPlain(c) && !mods ? now.hold : 0;                         // keep an existing hold action
+  const code = isPlain(c) ? hold | mods << 8 | c : c;
+  const b = button("", guard(() => assign(code)), code === layers[layer][selected]);
+  if (!shift && both?.[1]) b.append(el("small", {textContent: both[1]}));
+  b.append(text.replace("Back space", "Back").replace("Print Screen", "PrtSc").replace("Scroll Lock", "ScrLk").replace("Insert", "Ins").replace("Delete", "Del").replace("Page Up", "PgUp").replace("Page Down", "PgDn").replace("半角/全角", "半/全"));
+  b.setAttribute("aria-label", text); if (wide) b.style.setProperty("--w", wide);
+  return b;
+}
+function tapChoices(code, now) {
+  const out = [el("div", {className: "row"}, ...GROUPS.map(([id, name]) => button(name, () => { group = id; renderPane(); }, group === id, "chip")))];
+  const list = items => el("div", {className: "grid"}, ...items);
+  const pick = (c, name) => button(name, guard(() => assign(c)), c === code, "pick");
+  if (group === "keyboard" || group === "more") {
+    out.push(el("div", {className: "row"}, el("span", {className: "lab", textContent: "一緒に押す"}), ...MODS.map(([bit, name]) => button(name, () => { mods = mods & 15 ^ bit; renderPane(); }, mods & bit, "chip")),
+      mods ? el("span", {className: "note", textContent: "キーを選ぶと、この組み合わせを割り当てます。"}) : null));
+  }
+  if (group === "keyboard") out.push(el("div", {className: "kb"}, ...[FUNCTION_ROW, ...KEYBOARD[legend]].map(row => el("div", {}, ...row.map(item => {
+    const [c, w] = Array.isArray(item) ? item : [item];
+    if (c === null) { const s = el("span"); if (w) s.style.setProperty("--w", w); return s; }
+    return keyButton(c, now, w);
+  })))));
+  else if (group === "more") out.push(list(LISTS.more.map(c => { const b = keyButton(c, now); b.classList.add("pick"); return b; })));
+  else if (group === "symbol") {
+    const plain = Object.entries(PAIRS[legend]).filter(([c]) => +c < 0x1e || +c > 0x27), shifted = Object.entries(PAIRS[legend]).filter(([, t]) => t[1]);
+    out.push(list([...shifted.map(([c, t]) => pick(0x200 | c, t[1])), ...plain.map(([c, t]) => pick(+c, t[0]))]));
+    out.push(el("p", {className: "note", style: "margin-top:10px", textContent: `パソコン側が${legend === "jis" ? "JIS（日本語）" : "US（英語）"}配列のときの記号です。右上で切り替えられます。`}));
+  } else if (group === "layer") for (const [base, name] of LAYER_KINDS) {
+    if (!config && (base === 0x5260 || base === 0x5280)) continue;
+    out.push(el("div", {className: "row"}, el("span", {className: "lab", style: "width:130px", textContent: name}), ...layers.map((_, l) => l || base === 0x5200 ? pick(base | l, layerName(l)) : null)));
+  }
+  else if (group === "off") out.push(list([pick(0, "なし（何もしない）"), layer ? pick(1, "下のレイヤーと同じ") : null].filter(Boolean)));
+  else out.push(list(LISTS[group].map(c => pick(now.hold && mayHold(c) ? now.hold | c : c, keyName(c)))));      // keep an existing hold action
+  return out;
+}
+function holdChoices(now) {
+  if (!config) return [el("p", {textContent: NEED})];
+  const pick = (h, name) => button(name, guard(() => assign(h | now.tap)), h === now.hold, "pick");
+  const out = [el("div", {className: "row"}, pick(0, "なし")),
+    el("div", {className: "row"}, el("span", {className: "lab", textContent: "修飾キー"}), ...MODS.map(([bit, name]) => pick(0x2000 | bit << 8, name)), ...MODS.map(([bit, name]) => pick(0x3000 | bit << 8, "右" + name))),
+    el("div", {className: "row"}, el("span", {className: "lab", textContent: "レイヤー"}), ...range(1, Math.min(layers.length, 16) - 1).map(l => pick(0x4000 | l << 8, layerName(l))))];
+  if (isClick(now.tap)) out.push(el("p", {className: "note", textContent: "長押しを付けたクリックは、指を離したときに押されます。押し続けると長押し側になるので、ドラッグには長押しなしのクリックキーを使ってください。"}));
+  if (!now.hold) return out;
+  const common = FLAVORS[config[now.hold < 0x4000 ? F.modFlavor : F.layerFlavor]];
+  const set = guard(async v => { const r = await request([0xd9, selected, v]); if (r[0] !== 0xd9 || r[3] !== 1) throw new Error("判定を変更できませんでした。"); flavors[selected] = v; renderPane(); say("このキーの判定を保存しました"); });
+  out.push(el("h3", {style: "margin-top:16px", textContent: "このキーの長押し判定（flavor）"}),
+    flavorPicker(flavors[selected], set, [["標準に従う", `「長押しの判定」タブの設定を使います。今は ${common[0]}（${common[1]}）です。`]]),
+    el("p", {className: "note", style: "margin-top:8px", textContent: "この位置のキーなら、どのレイヤーでも同じ判定になります。"}));
+  return out;
+}
+function flavorPicker(value, set, first = []) {
+  const items = [...first.map(([name, note]) => [null, name, note]), ...FLAVORS];
+  return el("div", {className: "radios across"}, ...items.map(([id, name, note], i) => { const b = button("", () => set(i), i === value); b.append(el("strong", {textContent: name}), id ? el("code", {textContent: id}) : null || "", el("span", {className: "note", textContent: note})); return b; }));
+}
+
+/* ---------- settings panes ---------- */
+const signed = v => v > 127 ? v - 256 : v;
+let uid = 0;
+function setting(name, note, control, output) {
+  const id = "s" + uid++; control.id = id;
+  const label = el("label", {htmlFor: id}, el("h3", {textContent: name}));
+  return control.type === "range" ? el("div", {className: "set"}, label, output, note ? el("p", {className: "note", textContent: note}) : null, control)
+    : el("div", {className: "set"}, label, control, note ? el("p", {className: "note", textContent: note}) : null);
+}
+function slider(name, note, key, min, max, text) {
+  const out = el("output"), i = el("input", {type: "range", min, max}); i.value = signed(config[F[key]]);
+  const show = () => { out.textContent = text(+i.value); i.setAttribute("aria-valuetext", out.textContent); }; show();
+  i.oninput = () => { show(); config[F[key]] = +i.value & 255; saveConfig(); };
+  return setting(name, note, i, out);
+}
+function toggle(name, note, bit) {
+  const i = el("input", {type: "checkbox", className: "sw", checked: !!(config[F.flags] & bit)});
+  i.onchange = () => { config[F.flags] = i.checked ? config[F.flags] | bit : config[F.flags] & ~bit; saveConfig(); };
+  return setting(name, note, i);
+}
+function layerSelect(name, note, key, ...others) {
+  const s = el("select", {}, new Option("使わない", 0), ...range(1, layers.length - 1).map(l => new Option(layerName(l), l))); s.value = config[F[key]];
+  s.onchange = () => {
+    if (+s.value && others.some(o => +s.value === config[F[o]])) { s.value = config[F[key]]; return say("スクロール用と自動マウス用には、別のレイヤーを選んでください。", true); }
+    config[F[key]] = +s.value; saveConfig(); renderLayers();
+  };
+  return setting(name, note, s);
+}
+const two = (...kids) => el("div", {className: "two"}, ...kids);                 // el() skips missing items
+const heading = text => el("h3", {textContent: text, style: "margin:18px 0 9px"});
+function renderHolding() {
+  const flavor = (name, note, key) => el("div", {className: "set"}, el("h3", {textContent: name}), el("p", {className: "note", textContent: note}), flavorPicker(config[F[key]], v => { config[F[key]] = v; saveConfig(); renderPane(); }));
+  const ms = v => v * 10 + " ms", off = v => v ? ms(v) : "オフ", count = flavors.filter(Boolean).length;
+  $("holding").replaceChildren(
+    flavor("修飾キーの長押し（mod-tap）", "短く押すと文字、長押しでShiftなどになるキーの判定方法です。", "modFlavor"),
+    el("div", {style: "height:12px"}),
+    flavor("レイヤーの長押し（layer-tap）", "短く押すと文字、長押しでレイヤーに入るキーの判定方法です。", "layerFlavor"),
+    heading("判定の時間"),
+    two(slider("修飾キーの判定時間", "この時間より長く押すと、長押しになります。", "modTerm", 5, 100, ms), slider("レイヤーの判定時間", "この時間より長く押すと、長押しになります。", "layerTerm", 5, 100, ms),
+      slider(config.length > 19 ? "レイヤーの連打を文字にする" : "連打を文字にする", "同じキーをこの時間内にもう一度押すと、押し続けても文字の連続入力になります（quick-tap）。", "quick", 0, 100, off), config.length > 19 ? slider("修飾キーの連打を文字にする", "修飾キーの長押しを付けたキーでの、quick-tapの時間です。", "modQuick", 0, 100, off) : null, slider("速く打っている間は文字を優先", "前のキーからこの時間内に押したら、必ず文字になります。ホームポジションに修飾キーを置く人向けです。", "idle", 0, 100, off)),
+    el("div", {className: "row", style: "margin:14px 0 0"}, el("span", {className: "note", textContent: count ? `${count}個のキーは、個別の判定を使っています。` : "キーごとに変えたいときは、キーを選んで「長押しすると」を開きます。"}),
+      count ? button("個別の判定をすべて標準に戻す", guard(async () => { for (let p = 0; p < KEYS; p++) if (flavors[p]) { await request([0xd9, p, 0]); flavors[p] = 0; } renderPane(); say("標準に戻しました"); })) : null));
+}
+function renderBall() {
+  $("ball").replaceChildren(
+    two(slider("カーソルの速さ", "大きいほど速く動きます。", "cpi", 2, 32, v => v * 100 + " DPI"),
+      slider("向きの補正", "真横に転がしたとき、右下へ曲がるならマイナス、右上へ曲がるならプラスにします。", "angle", -45, 45, v => (v > 0 ? "+" : "") + v + "°")),
+    heading("ボールでスクロール"),
+    two(layerSelect("スクロールにするレイヤー", "このレイヤーの間だけ、ボールがスクロールになります。", "scrollLayer", "mouseLayer"), config.length > 19 ? layerSelect("スクロールにするレイヤー（2つ目）", "WIN用とMAC用のように、2枚で使うときに選びます。", "scrollLayer2", "mouseLayer") : null,
+      slider("1段に必要な移動量", "小さいほど速くスクロールします。", "scrollStep", 4, 200, String), toggle("スクロールを逆向きにする", "", 16)),
+    heading("自動マウスレイヤー"),
+    two(layerSelect("自動で入るレイヤー", "ボールを動かすと入り、止めると戻ります。クリックを置いたレイヤーを選びます。", "mouseLayer", "scrollLayer", "scrollLayer2"),
+      slider("戻るまでの時間", "ボールを止めてから、元のレイヤーに戻るまでの時間です。", "timeout", 2, 100, v => (v * .05).toFixed(2) + " 秒"),
+      slider("入るまでの移動量", "少し触れただけで入ってしまうときは、大きくします。", "threshold", 1, 200, String)), resetSettings());
+}
+const WHEEL = [[0, "何もしない"], [0xa9, "音量を上げる"], [0xaa, "音量を下げる"], [0xbd, "明るくする"], [0xbe, "暗くする"], [0xd9, "上へスクロール"], [0xda, "下へスクロール"], [0xdb, "左へスクロール"], [0xdc, "右へスクロール"], [0x52, "↑"], [0x51, "↓"], [0x50, "←"], [0x4f, "→"], [0x4b, "Page Up"], [0x4e, "Page Down"], [0xab, "次の曲"], [0xac, "前の曲"]];
+function renderPads() {
+  const speeds = ["とても遅い", "遅い", "標準", "速い", "とても速い"], side = (name, key, reverse, tap) => [heading(name), two(slider("スクロールの速さ", "", key, 0, 4, v => speeds[v]), toggle("スクロールを逆向きにする", "", reverse), toggle("タップをキーとして使う", "割り当ては、図の縦長のパッドを選んで変えられます。", tap))];
+  const wheel = (name, key) => { const s = el("select", {}, ...WHEEL.map(([c, n]) => new Option(n, c))); if (!WHEEL.some(([c]) => c === config[F[key]])) s.append(new Option(keyName(config[F[key]]), config[F[key]])); s.value = config[F[key]]; s.onchange = () => { config[F[key]] = +s.value; saveConfig(); }; return setting(name, "", s); };
+  const [first, ...rest] = side("左のパッド", "speedL", 2, 8); first.style.marginTop = 0;
+  $("pads").replaceChildren(first, ...rest, ...side("右のパッド", "speedR", 1, 4), heading("左手のホイール"), two(wheel("一方へ回す", "wheelUp"), wheel("反対へ回す", "wheelDown")),
+    el("div", {className: "row", style: "margin:12px 0 0"}, button("回す向きを入れ替える", () => { [config[F.wheelUp], config[F.wheelDown]] = [config[F.wheelDown], config[F.wheelUp]]; saveConfig(); renderPane(); })), resetSettings());
+}
+function resetSettings() {
+  return el("div", {className: "row", style: "margin:20px 0 0;padding-top:14px;border-top:1px solid var(--line)"}, button("ボール・パッド・長押しの設定を初期値に戻す", guard(async () => {
+    if (!await ask("ボール、パッド、ホイール、長押しの判定を初期値に戻します。キーマップは変わりません。", "初期値に戻す")) return;
+    config = (await request([0xd6])).slice(2, 2 + config.length); render(); say("初期値に戻しました");
+  })));
+}
+let saveTimer = 0;
+async function sendConfig(values) {
+  const r = await request([0xd5, 0, ...values]);
+  if (r[0] !== 0xd5 || r[1] !== 1) { config = r.slice(2, 2 + config.length); render(); throw new Error("この設定は受け付けられませんでした。元の値に戻しました。"); }
+}
+function saveConfig() { clearTimeout(saveTimer); saveTimer = setTimeout(guard(async () => { await sendConfig(config); say("設定を保存しました"); }), 150); }
+
+/* ---------- firmware update: same steps and checks as orca_flash.py ---------- */
+const MODEL = "KCZKORCB", LOAD_ADDRESS = 0x0402d000, MAX_IMAGE = 0x59000, CHUNK = 16;
+const STOCK = {"e3a05925a89634530dc5c3126243dad58902aa58213c8c839f615439642be359": "純正 1.0.1", "5dfbaf4b1948102d2800bc300ba30eb23ba122ecf78ee3b66b81f197d8ce1200": "純正 1.0.0"};
+let flashing = false, image = null, flashStep = "idle";
+const CRC_TABLE = Uint32Array.from({length: 256}, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? n >>> 1 ^ 0xedb88320 : n >>> 1; return n; });
+/** CRC-32 without the final inversion, as the keyboard reports it. */
+function crcAdd(crc, bytes) { for (const b of bytes) crc = CRC_TABLE[(crc ^ b) & 255] ^ crc >>> 8; return crc >>> 0; }
+const u32 = v => [v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24];
+const ascii = bytes => { const end = bytes.indexOf(0); return String.fromCharCode(...(end < 0 ? bytes : bytes.subarray(0, end))); };
+const sha256 = async bytes => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("");
+
+async function checkImage(bytes) {
+  if (bytes.length <= 0x600 || bytes.length > MAX_IMAGE) throw new Error("ファイルの大きさが範囲外です。Orca echo用の .bin を選んでください。");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (ascii(bytes.slice(0x208, 0x211)).slice(0, 8) !== MODEL) throw new Error("Orca echo用のファームではありません。");
+  if (view.getUint32(0x1c8, true) !== LOAD_ADDRESS) throw new Error("右手のメインのマイコン用のファームではありません。");
+  if (view.getUint32(0x1a8, true) !== bytes.length - 0x500) throw new Error("ファイルが途中で切れているようです。");
+  const stored = [...bytes.subarray(0x180, 0x1a0)].map(b => b.toString(16).padStart(2, "0")).join("");
+  if (await sha256(bytes.subarray(0x1a0)) !== stored) throw new Error("ファイルが壊れています（SHA-256が合いません）。");
+  const hash = await sha256(bytes);
+  return {bytes, hash, stock: STOCK[hash]};
+}
+function frame(op, params, sn, ack) {
+  const body = [op, ...params], n = body.length + 2, sum = body.reduce((a, b) => a + b, 0) & 0xffff, out = new Uint8Array(32);
+  out.set([0xaa, ack ? 0x56 : 0x55, n, ~n & 255, sn, ...body, sum & 255, sum >> 8]);
+  return out;
+}
+function parseFrame(b) {
+  if (b.length < 5 || b[0] !== 0xaa || b[1] !== 0x55 && b[1] !== 0x56) return null;
+  const n = b[2];
+  if (n < 6 || b[3] !== (~n & 255) || b.length < 5 + n) return null;
+  const body = b.slice(5, 3 + n);
+  if ((b[3 + n] | b[4 + n] << 8) !== (body.reduce((x, y) => x + y, 0) & 0xffff)) return null;
+  return {sn: body[1], op: body[2], status: body[3], data: Uint8Array.from(body.slice(4))};
+}
+class Updater {
+  constructor(port) { this.port = port; this.sn = 0; this.buffer = []; this.wanted = null; this.listen = e => this.receive(e); port.addEventListener("inputreport", this.listen); }
+  release() { this.port.removeEventListener("inputreport", this.listen); }
+  next() { return this.sn = this.sn % 255 + 1; }
+  receive(e) {
+    if (e.reportId !== 0xb1) return;
+    const part = [...new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength)];
+    if (this.buffer.length) this.buffer.push(...part); else if (part[0] === 0xaa) this.buffer = part;
+    const got = parseFrame(this.buffer);
+    if (!got) { if (this.buffer.length > 256) this.buffer = []; return; }
+    this.buffer = [];
+    if (this.wanted && got.sn === this.wanted.sn && got.op === this.wanted.op) this.wanted.done(got);
+  }
+  async command(op, params = [], {ack = false, timeout = 2000, tries = 1} = {}) {
+    const sn = this.next();
+    for (let i = 0; i < tries; i++) {
+      this.buffer = [];
+      let timer;
+      const reply = new Promise(resolve => { this.wanted = {sn, op, done: resolve}; timer = setTimeout(resolve, timeout, null); });
+      try { await this.port.sendReport(0xb2, frame(op, params, sn, ack)); const got = await reply; if (got) return got; }
+      finally { clearTimeout(timer); this.wanted = null; }
+    }
+    throw new Error("キーボードから応答がありません。");
+  }
+  async transfer(bytes, progress) {
+    const info = (await this.command(0x60, [], {tries: 3})).data;
+    if (ascii(info.subarray(0, 10)) !== MODEL) throw new Error("つながっているのはOrca echoの右手ではありません。");
+    if ((await this.command(0x62, [0])).status) throw new Error("転送方式を設定できませんでした。");
+    if ((await this.command(0x63, [0], {ack: true, timeout: 5000})).status) throw new Error("更新を開始できませんでした。");
+    let crc = 0xffffffff;
+    for (let at = 0; at < bytes.length; at += CHUNK) {
+      const part = bytes.subarray(at, at + CHUNK), r = await this.command(0x64, part, {ack: true, timeout: 1000, tries: 5});
+      crc = crcAdd(crc, part);
+      if (r.status) throw new Error("キーボードが転送を断りました。");
+      if (r.data.length < 5 || new DataView(r.data.buffer).getUint32(1, true) !== crc) throw new Error("転送中にデータが化けました。");
+      progress((at + part.length) / bytes.length);
+    }
+    const r = await this.command(0x65, [...u32(crc), ...u32(crc)], {timeout: 30000});
+    if (r.status || r.data[0] !== 0) throw new Error("キーボード側の検証に失敗しました。");
+  }
+  swap() { return this.port.sendReport(0xb2, frame(0x66, [], this.next(), false)); }
+}
+let updater = null;
+function flashView(step, text = "", bad = false) {
+  flashStep = step; flashing = ["sending", "ready", "swapping"].includes(step);
+  $("flashText").textContent = text; $("flashText").classList.toggle("bad", bad);
+  $("flashPick").disabled = flashing; $("flashClose").disabled = step === "sending" || step === "swapping";
+  $("flashClose").textContent = step === "ready" ? "入れ替えずに終わる" : "閉じる"; $("flashBar").hidden = step !== "sending";
+  const label = {chosen: "転送して検証する", ready: "入れ替える", done: "接続する"}[step];
+  $("flashGo").hidden = !label; $("flashGo").textContent = label || "";
+}
+function flashOpen() { image = null; $("flashInfo").hidden = true; flashView("idle"); $("flash").showModal(); }
+async function flashEnd() { updater?.release(); if (updater?.port.opened) await updater.port.close().catch(() => {}); updater = null; }
+$("flashOpen").onclick = $("flashFirst").onclick = flashOpen;
+$("flashPick").onclick = () => { $("bin").value = ""; $("bin").click(); };
+$("bin").onchange = async () => {
+  const file = $("bin").files[0]; if (!file) return;
+  image = null; $("flashInfo").hidden = true;
+  try {
+    image = await checkImage(new Uint8Array(await file.arrayBuffer()));
+    const lines = [file.name, image.stock || "自作ファーム", `${Math.round(image.bytes.length / 1024)} KB・SHA-256 ${image.hash.slice(0, 16)}…`];
+    $("flashInfo").replaceChildren(...lines.map((t, i) => el(i ? "p" : "h3", {className: i ? "note" : "wide", textContent: t}))); $("flashInfo").hidden = false;
+    flashView("chosen", image.stock ? "純正に戻すと、この画面は使えなくなり、キーマップも消えます。残したいときは、先に「書き出す」で保存してください。" : "ファイルに問題はありません。まず一時領域へ転送します。この段階では、今のファームは変わりません。");
+  } catch (e) { flashView("idle", e.message, true); }
+};
+$("flashGo").onclick = async () => {
+  try {
+    if (flashStep === "chosen") {
+      let port = (await navigator.hid.getDevices()).find(d => isOrca(d) && hasPage(d, 0x8c));
+      port ??= (await navigator.hid.requestDevice({filters: [{...ORCA, usagePage: 0x8c}]})).find(d => hasPage(d, 0x8c));
+      if (!port) return flashView("chosen", "キーボードが選ばれていません。もう一度押して、一覧から選んでください。", true);
+      flashView("sending", "転送しています。USBを抜かず、このタブを開いたままにしてください。"); $("flashBar").value = 0;
+      if (!port.opened) await port.open();
+      updater = new Updater(port);
+      let shown = 0; await updater.transfer(image.bytes, v => { if (v - shown > .005 || v === 1) { shown = v; $("flashBar").value = v; } });
+      flashView("ready", "検証OKです。「入れ替える」を押すと、キーボードが新しいファームで再起動します。");
+    } else if (flashStep === "ready") {
+      flashView("swapping"); await updater.swap(); await waitForSwap();
+    } else if (flashStep === "done") { $("flash").close(); if (!device) $("connect").click(); }
+  } catch (e) {
+    await flashEnd();
+    flashView(image ? "chosen" : "idle", e.message + " 入れ替えはしていないので、今のファームのまま使えます。USBを挿し直して、もう一度試してください。", true);
+  }
+};
+/* The keyboard copies the image after this, so ask for patience until it is back or 60 s have passed. */
+async function waitForSwap() {
+  const began = Date.now(); let back = null, gone = false;
+  const left = e => { if (isOrca(e.device)) gone = true; }, came = e => { if (isOrca(e.device) && gone) back = e.device; };
+  navigator.hid.addEventListener("disconnect", left); navigator.hid.addEventListener("connect", came);
+  while (!back && Date.now() - began < 60000) { $("flashText").textContent = `入れ替えています（${Math.floor((Date.now() - began) / 1000)}秒）。絶対にUSBを抜かないでください。`; await new Promise(r => setTimeout(r, 500)); }
+  navigator.hid.removeEventListener("disconnect", left); navigator.hid.removeEventListener("connect", came);
+  await flashEnd();
+  if (image.stock) return flashView("finished", back ? "純正ファームに戻りました。" : "1分たちました。キーを打てれば、純正ファームに戻っています。打てないときは、USBを抜かずにもう少し待ってください。");
+  flashView("done", back ? "書き込みが終わりました。" : "1分たちました。キーを打てれば完了です。「接続する」を押してください。打てないときは、USBを抜かずにもう少し待ってください。");
+}
+$("flashClose").onclick = async () => { const ready = flashStep === "ready"; await flashEnd(); flashView("idle"); $("flash").close(); if (ready) say("入れ替えずに終わりました。USBを一度挿し直してください。"); };
+$("flash").addEventListener("cancel", e => { if (flashing) e.preventDefault(); });
+addEventListener("beforeunload", e => { if (flashStep === "sending" || flashStep === "swapping") e.preventDefault(); });
+
+/* ---------- messages, files ---------- */
+let messageTimer = 0;
+function say(text, bad = false) { const m = $("message"); m.textContent = text; m.classList.toggle("bad", bad); m.hidden = false; clearTimeout(messageTimer); messageTimer = setTimeout(() => m.hidden = true, bad ? 7000 : 1800); }
+function guard(action) { return async (...a) => { try { await action(...a); } catch (e) { say(e.message || String(e), true); } }; }
+/** Resolves to true or false, or with an input to the text or null. */
+function ask(text, yes, value) {
+  const d = $("ask"), i = $("askInput"); $("askText").textContent = text; $("askYes").textContent = yes; i.hidden = value === undefined; i.value = value ?? ""; d.returnValue = "no"; d.showModal();
+  if (value !== undefined) i.select();
+  return new Promise(r => d.addEventListener("close", () => { const ok = d.returnValue === "yes"; r(value === undefined ? ok : ok ? i.value.trim() : null); }, {once: true}));
+}
+$("askNo").onclick = () => $("ask").close("no");
+$("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; renderPane(); } };
+$("connect").onclick = guard(async () => { const found = (await navigator.hid.requestDevice({filters: [{...ORCA, usagePage: 0xff60, usage: 0x61}]})).find(d => hasPage(d, 0xff60)); if (found) await open(found); });
+$("disconnect").onclick = guard(close);
+$("undo").onclick = guard(() => step(past, future, "元に戻しました"));
+$("redo").onclick = guard(() => step(future, past, "やり直しました"));
+$("rename").onclick = guard(async () => { const name = await ask("レイヤーの名前（この画面だけの表示です）", "変更する", layerName(layer)); if (name === null) return; names[layer] = name; store.set("names" + layers.length, names); render(); });
+$("reset").onclick = guard(async () => {
+  if (!await ask("全レイヤーのキーマップを初期値に戻します。残したいときは、先に「書き出す」で保存してください。", "初期値に戻す")) return;
+  await request([0x06]); await load(); say("初期値に戻しました");
+});
+$("export").onclick = () => {
+  const data = {keyboard: "orca-echo", format: 2, names: layers.map((_, l) => layerName(l)), layers, pointer: config && [...config], flavors: config && flavors};
+  const a = el("a", {href: URL.createObjectURL(new Blob([JSON.stringify(data)], {type: "application/json"})), download: "orca_echo_keymap.json"}); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("import").onclick = () => { $("file").value = ""; $("file").click(); };
+$("file").onchange = guard(async () => {
+  const file = $("file").files[0]; if (!file) return;
+  let data; try { data = JSON.parse(await file.text()); } catch { throw new Error("このファイルは読み取れません。この画面で書き出したファイルを選んでください。"); }
+  const bytes = (a, n, max) => Array.isArray(a) && a.length === n && a.every(v => Number.isInteger(v) && v >= 0 && v <= max);
+  if (data?.keyboard !== "orca-echo" || !Array.isArray(data.layers) || data.layers.length !== layers.length || !data.layers.every(l => bytes(l, KEYS, 0xffff))) throw new Error(data?.layers?.length > layers.length ? "このファイルはレイヤーが多く、今のファームには入りません。先に新しいファームを書き込んでください。" : "Orca echo用のファイルではないか、レイヤー数が違います。何も変更していません。");
+  if (!await ask("ファイルの内容で、キーマップと設定を置き換えます。", "置き換える")) return;
+  const count = await apply(data.layers.flatMap((keys, l) => keys.map((c, p) => [l, p, c]))); future = [];
+  if (Array.isArray(data.names)) { names = data.names.slice(0, layers.length).map(n => String(n).slice(0, 16)); store.set("names" + layers.length, names); }
+  if (config && [config.length, ...OLD_SETTINGS].some(n => n <= config.length && bytes(data.pointer, n, 255))) {
+    const next = config.slice(); next.set(data.pointer); next[0] = config[0]; config = next; await sendConfig(next);
+  }
+  if (config && bytes(data.flavors, KEYS, 4)) for (let p = 0; p < KEYS; p++) if (data.flavors[p] !== flavors[p]) { await request([0xd9, p, data.flavors[p]]); flavors[p] = data.flavors[p]; }
+  render(); say(`${count}か所のキーを変更しました`);
+});
+document.querySelectorAll("[data-legend]").forEach(b => b.onclick = () => { legend = b.dataset.legend; store.set("legend", legend); render(); });
+$("follow").checked = store.get("follow", false); $("follow").onchange = () => store.set("follow", $("follow").checked);
+document.documentElement.dataset.theme = store.get("theme", "dark");
+$("theme").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; store.set("theme", t); };
+
+if (!navigator.hid) {
+  $("connect").disabled = $("flashFirst").disabled = true; $("support").textContent = "このブラウザーではキーボードに接続できません。パソコンのChromeかEdgeで開いてください。";
+} else {
+  navigator.hid.addEventListener("disconnect", e => { if (e.device === device) { close(); if (!flashing) say("キーボードが外れました。つなぎ直して、もう一度接続してください。", true); } });
+  navigator.hid.getDevices().then(list => { const known = list.find(d => isOrca(d) && /test/.test(d.productName) && hasPage(d, 0xff60)); if (known) guard(() => open(known))(); });
+}
+</script>
+</body>
+</html>

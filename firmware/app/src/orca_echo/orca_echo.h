@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: 0BSD */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* User settings, also the byte layout used on the raw HID interface and in flash. */
+struct orca_config {
+    uint8_t version;
+    uint8_t cpi_100;       /* 2..32, in steps of 100 CPI */
+    int8_t angle;          /* -45..45 degrees, added to the sensor's mounting angle */
+    uint8_t touch_speed_r; /* 0 slow .. 4 fast */
+    uint8_t touch_speed_l;
+    uint8_t flags;
+    uint8_t scroll_layer;     /* 0 off, else the ball scrolls while this layer is active */
+    uint8_t scroll_step;      /* 4..200 counts for each notch */
+    uint8_t mouse_layer;      /* 0 off, else activated while the ball moves */
+    uint8_t mouse_timeout_50; /* 2..100, in steps of 50 ms */
+    uint8_t mouse_threshold;  /* 1..200 counts before mouse_layer activates */
+    /* Added in version 2. Flavors: 0 hold-preferred, 1 balanced, 2 tap-preferred,
+     * 3 tap-unless-interrupted. Times are in steps of 10 ms. */
+    uint8_t mod_tap_flavor;
+    uint8_t mod_tap_term;
+    uint8_t layer_tap_flavor;
+    uint8_t layer_tap_term;
+    uint8_t quick_tap;   /* 0 off: a second press within this time repeats the tap */
+    uint8_t prior_idle;  /* 0 off: always a tap this soon after another key */
+    uint8_t wheel_up;    /* keycode for each notch of the left thumb wheel, 0 none */
+    uint8_t wheel_down;
+    /* Added in version 3 */
+    uint8_t scroll_layer_2;    /* a second layer like scroll_layer */
+    uint8_t mod_tap_quick_tap; /* quick_tap is for layer-taps only since then */
+};
+
+#define ORCA_CONFIG_VERSION 3
+#define ORCA_CONFIG_V1_SIZE 11
+#define ORCA_CONFIG_V2_SIZE 19
+#define ORCA_KEYS 56 /* 4 rows of 14, both halves */
+#define ORCA_FLAG_REVERSE_R 0x01
+#define ORCA_FLAG_REVERSE_L 0x02
+#define ORCA_FLAG_TAP_R 0x04
+#define ORCA_FLAG_TAP_L 0x08
+#define ORCA_FLAG_REVERSE_BALL 0x10
+#define ORCA_FLAG_ALL 0x1F
+
+extern struct orca_config orca_config;
+
+/* Raw HID commands D4 (read), D5 (write) and D6 (defaults) for the settings, D7 for pressed
+ * keys and active layers, D8 (read) and D9 (write) for the hold-tap flavor of single keys. */
+void orca_config_command(uint8_t *data);
+
+/* Called after orca_config changed. */
+void orca_trackball_config_changed(void);
+void orca_link_config_changed(void);
+
+/* Queue wheel notches; sent together with any pending pointer motion. */
+void orca_pointer_add_wheel(int32_t notches);
+void orca_pointer_add_pan(int32_t notches);
+
+/* Turn the left thumb wheel by a number of notches. */
+void orca_wheel_turn(int32_t notches);
+
+/* Scroll by touch pad notches, in the sensor's own direction. */
+void orca_touch_scroll(int32_t notches, bool left);
+
+/* Fill bytes 1.. of a 32-byte raw HID reply with touch pad diagnostics. */
+void orca_touch_diag(uint8_t *data);
+
+/* The same for the link to U2 and the left half. */
+void orca_link_diag(uint8_t *data);
+void orca_link_sensor_diag(uint8_t *data);
