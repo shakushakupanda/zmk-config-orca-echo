@@ -297,21 +297,57 @@ index eaa298f..0fee85d 100644
  
      if (is_quick_tap(hold_tap)) {
 diff --git a/app/src/ble.c b/app/src/ble.c
-index 8cde5ad..aa529ea 100644
+index 8cde5ad..a289298 100644
 --- a/app/src/ble.c
 +++ b/app/src/ble.c
-@@ -1452,6 +1452,10 @@ void update_conn_param_worker(struct k_work *work) {
+@@ -1444,6 +1444,30 @@ int ble_is_pairing(void) {
+ }
+ 
+ uint8_t get_os_type(void);
++#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
++/* Apple takes 11.25 ms from a keyboard or mouse at best. If it did not, ask for the usual 15 ms. */
++#define APPLE_FASTEST 9
++#define APPLE_USUAL 12
++#define CHECK_INTERVAL_MS 5000
++
++bool zmk_ble_active_conn_info(struct bt_conn_info *info);
++
++static void check_interval(struct k_work *work) {
++    struct bt_conn_info info;
++
++    if (!zmk_ble_active_conn_info(&info) || info.le.interval <= APPLE_USUAL) {
++        return;
++    }
++    struct bt_conn *conn = bt_conn_lookup_addr_le(profiles[active_profile].bt_id,
++                                                  zmk_ble_active_profile_addr());
++    if (conn) {
++        bt_conn_le_param_update(conn, BT_LE_CONN_PARAM(APPLE_USUAL, APPLE_USUAL, 0, 400));
++        bt_conn_unref(conn);
++    }
++}
++static K_WORK_DELAYABLE_DEFINE(check_interval_work, check_interval);
++#endif
++
+ void update_conn_param_worker(struct k_work *work) {
+     int rc = 0;
+     struct bt_le_conn_param *active_param = BT_LE_CONN_PARAM(6, 6, 30, 400);
+@@ -1452,6 +1476,15 @@ void update_conn_param_worker(struct k_work *work) {
          active_param->interval_max = 12;
          active_param->interval_min = 12;
      }
 +#if CONFIG_SHIELD_ORCA_ECHO_RIGHT
 +    /* Never skip a connection event: the ball has to feel direct. */
 +    active_param->latency = 0;
++    if (get_os_type()) {
++        active_param->interval_min = APPLE_FASTEST;
++        active_param->interval_max = APPLE_FASTEST;
++        k_work_reschedule(&check_interval_work, K_MSEC(CHECK_INTERVAL_MS));
++    }
 +#endif
      struct bt_conn *conn;
      bt_addr_le_t *addr = zmk_ble_active_profile_addr();
  
-@@ -1472,4 +1476,18 @@ void update_conn_param_worker(struct k_work *work) {
+@@ -1472,4 +1505,18 @@ void update_conn_param_worker(struct k_work *work) {
      }
  }
  
