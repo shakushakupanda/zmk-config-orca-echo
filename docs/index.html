@@ -117,6 +117,7 @@ select,input[type=text]{background:var(--raise);border:1px solid var(--line);bor
 .trace path{fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .trace .axis{stroke:var(--edge);stroke-width:1;stroke-dasharray:4 5}
 .trace .raw{stroke:var(--sub);stroke-width:5;opacity:.6}.trace .out{stroke:var(--accent)}
+.trace.gone .raw,.trace.gone .out{opacity:0;transition:opacity .2s}
 .key{display:inline-flex;align-items:center;gap:6px;margin-right:14px}
 .key::before{content:"";width:18px;height:3px;border-radius:2px;background:var(--k)}
 .steps{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 8px;padding:7px;border:1px solid var(--line);border-radius:10px;min-height:44px;max-height:84px;overflow-y:auto}
@@ -953,13 +954,13 @@ function traceError() {
 }
 function drawTrace() {
   if (!traceParts?.raw.isConnected) return;
-  const lines = degrees => trace.strokes.map(steps => { let x = 0, y = 0; return [[0, 0], ...steps.map(s => { const [a, b] = turned(s, degrees); return [x += a, y += b]; })]; });
+  const lines = degrees => trace.strokes.slice(-1).map(steps => { let x = 0, y = 0; return [[0, 0], ...steps.map(s => { const [a, b] = turned(s, degrees); return [x += a, y += b]; })]; });
   const correction = signed(config[F.angle]), raw = lines(trace.mount), out = lines(trace.mount + correction), all = [...raw, ...out].flat();
   const reach = i => all.reduce((m, p) => Math.max(m, Math.abs(p[i])), 1), scale = Math.min(1, (TRACE.w / 2 - 14) / reach(0), (TRACE.h / 2 - 14) / reach(1));
   const path = strokes => strokes.map(points => "M" + points.map(([x, y]) => (TRACE.w / 2 + x * scale).toFixed(1) + " " + (TRACE.h / 2 + y * scale).toFixed(1)).join("L")).join("");
   traceParts.raw.setAttribute("d", path(raw)); traceParts.out.setAttribute("d", path(out));
   const found = traceError(), fits = found && Math.abs(correction - found.error) <= 45;
-  traceParts.text.textContent = !found ? "ボールを真横へまっすぐ転がしてください。止めるたびに中心へ戻ります。" : found.error === 0 ? `補正後の線は、ほぼ${found.sideways ? "真横" : "真縦"}です。` : `補正後の線は、${found.sideways ? "真横" : "真縦"}から${found.error > 0 ? "時計回り" : "反時計回り"}に ${Math.abs(found.error)}° ずれています。`;
+  traceParts.text.textContent = !found ? "ボールを真横へまっすぐ転がしてください。線は、止めるとすぐ消えます。" : found.error === 0 ? `補正後の線は、ほぼ${found.sideways ? "真横" : "真縦"}です。` : `補正後の線は、${found.sideways ? "真横" : "真縦"}から${found.error > 0 ? "時計回り" : "反時計回り"}に ${Math.abs(found.error)}° ずれています。`;
   traceParts.fit.disabled = !found || !found.error || !fits; traceParts.fit.textContent = found ? `この線を${found.sideways ? "真横" : "真縦"}に合わせる` : "この線に合わせる";
 }
 async function watchBall() {
@@ -976,6 +977,8 @@ async function watchBall() {
         if (rest > TRACE.forget) trace.strokes = [];
         if (!last || rest > TRACE.pause || last.length >= TRACE.max) trace.strokes = [...trace.strokes.slice(1 - TRACE.strokes), []];
         trace.at = time; trace.strokes.at(-1).push(move); drawTrace();
+        /* Only the motion under way is drawn; the measurement keeps the last few. */
+        const drawing = traceParts?.box; drawing?.classList.remove("gone"); clearTimeout(trace.timer); trace.timer = setTimeout(() => drawing?.classList.add("gone"), TRACE.pause);
       }
       await new Promise(r => setTimeout(r, 8));
     }
@@ -984,13 +987,13 @@ async function watchBall() {
 function tracePanel() {
   const angle = slider("向きの補正", "", "angle", -45, 45, v => (v > 0 ? "+" : "") + v + "°"); angle.addEventListener("input", drawTrace);
   if (config.length <= F.bluetoothLayers) return el("div", {}, heading("向き"), angle, el("p", {className: "note", style: "margin-top:8px", textContent: "真横に転がしたとき、右下へ曲がるならマイナス、右上へ曲がるならプラスにします。軌跡の表示には、テスト版14以降のファームが必要です。"}));
-  const box = el("div"); box.innerHTML = `<svg class="trace" viewBox="0 0 ${TRACE.w} ${TRACE.h}" role="img" aria-label="ボールの軌跡"><path class="axis" d="M0 ${TRACE.h / 2}H${TRACE.w}M${TRACE.w / 2} 0V${TRACE.h}"/><path class="raw"/><path class="out"/></svg>`;
+  const box = el("div"); box.innerHTML = `<svg class="trace gone" viewBox="0 0 ${TRACE.w} ${TRACE.h}" role="img" aria-label="ボールの軌跡"><path class="axis" d="M0 ${TRACE.h / 2}H${TRACE.w}M${TRACE.w / 2} 0V${TRACE.h}"/><path class="raw"/><path class="out"/></svg>`;
   const legend = (name, c, title) => { const k = el("span", {className: "note key", textContent: name, title}); k.style.setProperty("--k", c); return k; };
   const fit = button("この線に合わせる", () => { const found = traceError(); if (!found) return; config[F.angle] = signed(config[F.angle]) - found.error & 255; saveConfig(); renderPane(); });
   const text = el("p", {className: "note", style: "margin:4px 0 8px"}); text.setAttribute("aria-live", "polite");
-  traceParts = {raw: box.querySelector(".raw"), out: box.querySelector(".out"), text, fit};
+  traceParts = {box: box.firstChild, raw: box.querySelector(".raw"), out: box.querySelector(".out"), text, fit};
   return el("div", {}, heading("向き"), box, legend("補正前", "var(--sub)", `補正が0°のときの動きです。センサの取り付け角${trace.mount}°は回してあります`), legend("補正後（カーソル）", "var(--accent)", ""), text,
-    el("div", {className: "row"}, fit, button("線を消す", () => { trace.strokes = []; drawTrace(); })), angle);
+    el("div", {className: "row"}, fit), angle);
 }
 function renderBall() {
   $("ball").replaceChildren(el("div", {className: "ballpane"}, tracePanel(), el("div", {}, heading("カーソル"),
