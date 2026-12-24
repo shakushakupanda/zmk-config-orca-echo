@@ -448,7 +448,7 @@ const F = {cpi: 1, angle: 2, speedR: 3, speedL: 4, flags: 5, scrollLayer: 6, scr
 const SIZE = {2: 19, 3: 21, 4: 25, 5: 29};                  // settings bytes by version
 const MONA2 = ["WIN", "MAC", "NUM_W", "NUM_M", "MOUSE_W", "MOUSE_M", "SCRL_W", "SCRL_M", "FN_W", "FN_M", "BLE_W", "BLE_M"];
 let layers = [], names = [], layer = 0, selected = null, slot = "tap", tab = "key", group = "keyboard", mods = 0;
-let motion = null, padsGlide = false, layerBase = null, clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
+let sleepInfo = null, motion = null, padsGlide = false, layerBase = null, clickHold = false, config = null, flavors = [], past = [], future = [], pressed = new Set(), active = 1, timers = [];
 /* Combos: {keys, code, layers, timeout, idle, slow}; macros: lists of [kind, value]. null: the firmware has none. */
 let combos = null, comboAt = null, macros = null, macroAt = 0, macroNames = [], stepKind = 0, stepsMax = 0;
 const PRECISE = 0x7d40;
@@ -510,10 +510,11 @@ async function load() {
   clickHold = !!config && !!(r[31] & 1);
   flavors = Array(KEYS).fill(0);
   if (config) for (const from of [0, 28]) { const f = await request([0xd8, from]); for (let i = 0; i < 28; i++) flavors[from + i] = f[4 + i]; }
-  await loadMotion(); await loadOsKeys(); await loadCombos(); await loadMacros();
+  await loadMotion(); await loadSleep(); await loadOsKeys(); await loadCombos(); await loadMacros();
   render();
 }
 const M = {speed: 1, layer: 2, layer2: 3, smooth: 4, glide: 5, start: 6, end: 7}, MOTION_SIZES = {1: 6, 2: 8};          // struct orca_motion; null: the firmware has none
+async function loadSleep(...write) { const r = await request([0xe7, ...write]); sleepInfo = r[0] === 0xe7 && r[1] ? r : null; }
 async function loadMotion() { const r = await request([0xe4]); const size = MOTION_SIZES[r[2]]; padsGlide = !!(r[31] & 1); motion = r[0] === 0xe4 && size ? r.slice(2, 2 + size) : null; }
 let motionTimer = 0;
 async function sendMotion(values) {
@@ -1020,6 +1021,13 @@ function chargeToggle() {
   i.onchange = () => { config[F.flags] = i.checked ? config[F.flags] & ~32 : config[F.flags] | 32; saveConfig(); };
   return setting("充電中に赤いLEDを点ける", "充電が終わると消えます。", i);
 }
+const SLEEP_MINUTES = [0, 1, 5, 10, 15, 30, 60, 120, 240], WOKEN_BY = ["右手のキー", "右手のキー", "右手のキー", "右手のキー", "左手", "ボール", "スイッチ", "スイッチ", "USBケーブル", "充電器", "不明なピン"];
+function sleepTime() {
+  const now = sleepInfo[2], s = el("select", {}, ...[...new Set([...SLEEP_MINUTES, now])].sort((a, b) => a - b).map(m => new Option(m ? m + "分後" : "眠らない", m))); s.value = now;
+  s.onchange = guard(() => loadSleep(1, +s.value));
+  const by = sleepInfo[6] | sleepInfo[7] << 8, rounds = sleepInfo[4] | sleepInfo[5] << 8, who = [...new Set(WOKEN_BY.filter((_, i) => by >> i & 1))].join("と");
+  return setting("使わないときに眠る", "無線で、USBをつないでいないときだけです。キーかボールに触れると起き、つながり直すまで少し待ちます。" + (sleepInfo[3] ? `（前回：${who ? who + "で起きました" : "深く眠れませんでした"}、${rounds}-${by}-${sleepInfo[8] | sleepInfo[9] << 8}）` : ""), s);
+}
 function wirelessLayer(name, at, byHost) {
   const s = el("select", {}, ...(byHost ? [new Option("OSに合わせる", BY_HOST)] : []), new Option("変えない", KEEP_LAYER), ...layers.map((_, l) => new Option(layerName(l), l))); s.value = config[at];
   s.onchange = () => { config[at] = +s.value; saveConfig(); };
@@ -1039,7 +1047,7 @@ async function renderHost() {
     heading("USB"), two(choose(1, ""), choose(2, ""), choose(3, ""), choose(0, "切替器やゲーム機などで、OSが分からないときの設定です。")), log,
     config.length > F.bluetoothLayers ? heading("無線（つながったときのレイヤー）") : null,
     config.length > F.bluetoothLayers ? two(...range(0, 2).map(i => wirelessLayer("Bluetooth " + (i + 1), F.bluetoothLayers + i, true)), wirelessLayer("2.4GHzのレシーバー", F.radioLayer, false)) : null,
-    combos ? heading("充電の表示") : null, combos ? two(chargeToggle()) : null].filter(Boolean));
+    combos ? heading("充電とスリープ") : null, combos ? two(chargeToggle(), sleepInfo ? sleepTime() : null) : null].filter(Boolean));
   if (config.length > F.bluetoothLayers) request([0xd0]).then(r => { const mv = r[30] | r[31] << 8; if (r[1] >= 2 && mv) now.after(`　電池の電圧：${(mv / 1000).toFixed(2)} V`); }).catch(() => {});
   const link = el("p", {className: "note"}); now.parentNode.after(link);
   if (config.length > F.bluetoothLayers) request([0xe2]).then(r => {
@@ -1315,6 +1323,7 @@ $("resetSettings").onclick = guard(async () => {
   if (!config) throw new Error(NEED);
   if (!await ask("ボール、パッド、ホイール、長押しの判定、接続先と充電の設定を初期値に戻します。キーマップは変わりません。", "初期値に戻す")) return;
   if (motion) motion = (await request([0xe6])).slice(2, 2 + motion.length);
+  if (sleepInfo) await loadSleep(2);
   config = (await request([0xd6])).slice(2, 2 + config.length); render(); say("初期値に戻しました");
 });
 $("export").onclick = () => {
