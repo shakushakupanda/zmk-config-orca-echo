@@ -206,6 +206,7 @@ main{display:flex;flex-direction:column;padding:4px 18px 14px;min-height:0}
       <button id="reset">キーを初期値に戻す</button>
       <button id="resetSettings">設定を初期値に戻す</button>
       <button id="flashOpen">ファームを書き込む</button>
+      <button id="stockOpen">公式ファームに戻す</button>
     </div>
   </aside>
   <main>
@@ -238,7 +239,7 @@ main{display:flex;flex-direction:column;padding:4px 18px 14px;min-height:0}
 <dialog id="flash" aria-labelledby="flashTitle">
   <h2 id="flashTitle">ファームを書き込む</h2>
   <p class="note" style="margin:4px 0 12px">右手だけをUSBで直接つなぎ、Launcherは閉じてください。書き換えるのは右手のメインのマイコンだけです。</p>
-  <button id="flashPick">ファイルを選ぶ（.bin）</button>
+  <div class="row" style="justify-content:flex-start;margin:0"><button id="flashPick">ファイルを選ぶ（.bin）</button><button id="flashStock">公式ファーム 1.0.1 を取得</button></div>
   <div id="flashInfo" class="set" style="margin-top:10px" hidden></div>
   <progress id="flashBar" max="1" value="0" hidden></progress>
   <p id="flashText" role="status" style="margin-top:10px"></p>
@@ -1024,6 +1025,8 @@ function saveConfig() { clearTimeout(saveTimer); saveTimer = setTimeout(guard(as
 /* ---------- firmware update: same steps and checks as orca_flash.py ---------- */
 const MODEL = "KCZKORCB", LOAD_ADDRESS = 0x0402d000, MAX_IMAGE = 0x59000, CHUNK = 16;
 const STOCK = {"e3a05925a89634530dc5c3126243dad58902aa58213c8c839f615439642be359": "純正 1.0.1", "5dfbaf4b1948102d2800bc300ba30eb23ba122ecf78ee3b66b81f197d8ce1200": "純正 1.0.0"};
+/* The keyboard's own firmware, from where Keychron Launcher gets it. Only taken if its SHA-256 is the one above. */
+const OFFICIAL = "https://launcher.keychron.com/api/upload/device/875824269/bin/01a1d326-c037-7349-af4f-9df93f13147a.bin";
 let flashing = false, image = null, flashStep = "idle";
 const CRC_TABLE = Uint32Array.from({length: 256}, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? n >>> 1 ^ 0xedb88320 : n >>> 1; return n; });
 /** CRC-32 without the final inversion, as the keyboard reports it. */
@@ -1102,7 +1105,7 @@ let updater = null;
 function flashView(step, text = "", bad = false) {
   flashStep = step; flashing = ["sending", "ready", "swapping"].includes(step);
   $("flashText").textContent = text; $("flashText").classList.toggle("bad", bad);
-  $("flashPick").disabled = flashing; $("flashClose").disabled = step === "sending" || step === "swapping";
+  $("flashPick").disabled = $("flashStock").disabled = flashing || step === "loading"; $("flashClose").disabled = step === "sending" || step === "swapping";
   $("flashClose").textContent = step === "ready" ? "入れ替えずに終わる" : "閉じる"; $("flashBar").hidden = step !== "sending";
   const label = {chosen: "転送して検証する", ready: "入れ替える", done: "接続する"}[step];
   $("flashGo").hidden = !label; $("flashGo").textContent = label || "";
@@ -1111,22 +1114,40 @@ function flashOpen() { image = null; $("flashInfo").hidden = true; flashView("id
 async function flashEnd() { updater?.release(); if (updater?.port.opened) await updater.port.close().catch(() => {}); updater = null; }
 $("flashOpen").onclick = $("flashFirst").onclick = flashOpen;
 $("flashPick").onclick = () => { $("bin").value = ""; $("bin").click(); };
-$("bin").onchange = async () => {
-  const file = $("bin").files[0]; if (!file) return;
+async function chooseImage(name, read) {
   image = null; $("flashInfo").hidden = true;
   try {
-    image = await checkImage(new Uint8Array(await file.arrayBuffer()));
-    const lines = [file.name, image.stock || "自作ファーム", `${Math.round(image.bytes.length / 1024)} KB・SHA-256 ${image.hash.slice(0, 16)}…`];
+    const checked = await checkImage(await read());
+    if (!$("flash").open) return;
+    image = checked;
+    const lines = [name, image.stock || "自作ファーム", `${Math.round(image.bytes.length / 1024)} KB・SHA-256 ${image.hash.slice(0, 16)}…`];
     $("flashInfo").replaceChildren(...lines.map((t, i) => el(i ? "p" : "h3", {className: i ? "note" : "wide", textContent: t}))); $("flashInfo").hidden = false;
-    flashView("chosen", image.stock ? "純正に戻すと、この画面は使えなくなり、キーマップも消えます。残したいときは、先に「書き出す」で保存してください。" : "ファイルに問題はありません。まず一時領域へ転送します。この段階では、今のファームは変わりません。");
-  } catch (e) { flashView("idle", e.message, true); }
+    flashView("chosen", image.stock ? "公式ファームに戻すと、この画面は使えなくなり、キーマップと設定も消えます。" + (device ? "続けると、先に今の設定をファイルに保存します。自作ファームに戻したとき「読み込む」で復元できます。" : "残したいときは、いったん閉じて接続し、「書き出す」で保存してください。") : "ファイルに問題はありません。まず一時領域へ転送します。この段階では、今のファームは変わりません。");
+  } catch (e) { if ($("flash").open) flashView("idle", e.message, true); }
+}
+$("bin").onchange = () => { const file = $("bin").files[0]; if (file) chooseImage(file.name, async () => new Uint8Array(await file.arrayBuffer())); };
+const chooseOfficial = () => {
+  flashView("loading", "Keychronのサーバーから公式ファームを取得しています…");
+  return chooseImage("公式ファーム（Keychronのサーバーから取得）", async () => {
+    let bytes;
+    try {
+      const reply = await fetch(OFFICIAL, {credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(30000)});
+      if (!reply.ok) throw 0;
+      bytes = new Uint8Array(await reply.arrayBuffer());
+    } catch { throw new Error("公式ファームを取得できませんでした。通信を確かめてもう一度試すか、保存してある公式の .bin を「ファイルを選ぶ」で選んでください。"); }
+    if (!STOCK[await sha256(bytes)]) throw new Error("取得したファイルが、確認済みの公式ファームと一致しません。安全のため使いません。");
+    return bytes;
+  });
 };
+$("flashStock").onclick = chooseOfficial;
+$("stockOpen").onclick = () => { flashOpen(); chooseOfficial(); };
 $("flashGo").onclick = async () => {
   try {
     if (flashStep === "chosen") {
       let port = (await navigator.hid.getDevices()).find(d => isOrca(d) && hasPage(d, 0x8c));
       port ??= (await navigator.hid.requestDevice({filters: [{...ORCA, usagePage: 0x8c}]})).find(d => hasPage(d, 0x8c));
       if (!port) return flashView("chosen", "キーボードが選ばれていません。もう一度押して、一覧から選んでください。", true);
+      if (image.stock && device && layers.length) $("export").click();
       flashView("sending", "転送しています。USBを抜かず、このタブを開いたままにしてください。"); $("flashBar").value = 0;
       if (!port.opened) await port.open();
       updater = new Updater(port);
@@ -1148,7 +1169,7 @@ async function waitForSwap() {
   while (!back && Date.now() - began < 60000) { $("flashText").textContent = `入れ替えています（${Math.floor((Date.now() - began) / 1000)}秒）。絶対にUSBを抜かないでください。`; await new Promise(r => setTimeout(r, 500)); }
   navigator.hid.removeEventListener("disconnect", left); navigator.hid.removeEventListener("connect", came);
   await flashEnd();
-  if (image.stock) return flashView("finished", back ? "純正ファームに戻りました。" : "1分たちました。キーを打てれば、純正ファームに戻っています。打てないときは、USBを抜かずにもう少し待ってください。");
+  if (image.stock) return flashView("finished", back ? "公式ファームに戻りました。" : "1分たちました。キーを打てれば、公式ファームに戻っています。打てないときは、USBを抜かずにもう少し待ってください。");
   flashView("done", back ? "書き込みが終わりました。" : "1分たちました。キーを打てれば完了です。「接続する」を押してください。打てないときは、USBを抜かずにもう少し待ってください。");
 }
 $("flashClose").onclick = async () => { const ready = flashStep === "ready"; await flashEnd(); flashView("idle"); $("flash").close(); if (ready) say("入れ替えずに終わりました。USBを一度挿し直してください。"); };
