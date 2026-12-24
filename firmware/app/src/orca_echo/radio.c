@@ -21,6 +21,8 @@
 #include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
 
+#include <os_mem.h>
+
 #include "ppt_driver.h"
 #include "ppt_sync.h"
 #include "ppt_sync_master.h"
@@ -220,9 +222,15 @@ static bool valid_channels(const uint8_t *offsets) {
     return true;
 }
 
+/* The radio reads and writes these by itself, and cannot reach the processor's own memory, where
+ * ordinary variables are. */
+#define FRAME_SIZE ROUND_UP(PDU_HEADER + LONGEST_PAYLOAD, 4)
+#define FRAMES_OUT 4 /* the radio may still be reading the one before */
+static uint8_t *received;
+static uint8_t *frames_out;
+
 /* ---- Receiving: called from the library's interrupt handler ---- */
 
-static uint8_t received[PDU_HEADER + LONGEST_PAYLOAD + 1] __aligned(4);
 static uint8_t whole[96]; /* a long packet arrives in parts */
 static uint8_t whole_length;
 static struct {
@@ -403,14 +411,12 @@ static void stand_between(void) {
 
 bool __real_ppt_push_tx_fifo(uint8_t entry, uint8_t *data, uint16_t length);
 bool __wrap_ppt_push_tx_fifo(uint8_t entry, uint8_t *data, uint16_t length) {
-    /* The radio may still be reading the one before. */
-    static uint8_t frames[4][LONGEST_PAYLOAD + 1] __aligned(4);
     static uint8_t next;
 
-    if (STATE == STATE_IDLE || !length || length > LONGEST_PAYLOAD - 1 - CRC_BYTES) {
+    if (STATE == STATE_IDLE || !frames_out || !length || length > LONGEST_PAYLOAD - 1 - CRC_BYTES) {
         return __real_ppt_push_tx_fifo(entry, data, length);
     }
-    uint8_t *frame = frames[next++ % ARRAY_SIZE(frames)];
+    uint8_t *frame = &frames_out[next++ % FRAMES_OUT * FRAME_SIZE];
     uint8_t *body = &frame[1];
 
     frame[0] = SEQUENCE_OUT & SEQUENCE;
@@ -487,6 +493,14 @@ sync_err_code_t __wrap_sync_nvm_set_bond_info(sync_bond_info_t *bond) {
 }
 
 void orca_radio_init(void) {
+    if (!frames_out) {
+        uint8_t *memory = os_mem_zalloc(RAM_TYPE_BUFFER_ON, (1 + FRAMES_OUT) * FRAME_SIZE);
+
+        if (memory) {
+            received = memory;
+            frames_out = memory + FRAME_SIZE;
+        }
+    }
     sync_tifs_set(0, TURNAROUND_US);
     sync_tifs_set(1, TURNAROUND_US);
     sync_time_set(SYNC_TIME_PARAM_SYNC_LOST_PERIOD, LOST_AFTER_US);
