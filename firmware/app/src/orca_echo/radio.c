@@ -416,6 +416,7 @@ bool __wrap_ppt_push_tx_fifo(uint8_t entry, uint8_t *data, uint16_t length) {
     if (STATE == STATE_IDLE || !frames_out || !length || length > LONGEST_PAYLOAD - 1 - CRC_BYTES) {
         return __real_ppt_push_tx_fifo(entry, data, length);
     }
+    stand_between();
     uint8_t *frame = &frames_out[next++ % FRAMES_OUT * FRAME_SIZE];
     uint8_t *body = &frame[1];
 
@@ -441,7 +442,6 @@ bool __wrap_ppt_push_tx_fifo(uint8_t entry, uint8_t *data, uint16_t length) {
     if (data[0] == OPCODE_PAIR_REQUEST || data[0] == OPCODE_CONNECT_REQUEST) {
         /* The library has just set the radio up in its own way. */
         translated.ready = false;
-        stand_between();
         use_md1r_frames();
     }
     sys_put_le16(whiten(frame, 1 + length), &frame[1 + length]);
@@ -492,7 +492,11 @@ sync_err_code_t __wrap_sync_nvm_set_bond_info(sync_bond_info_t *bond) {
     return __real_sync_nvm_set_bond_info(bond);
 }
 
+/* Between heartbeats the library lets the radio sleep, and waking up undoes stand_between(). */
+static bool may_sleep(uint32_t *wakeup_time) { return STATE == STATE_IDLE; }
+
 void orca_radio_init(void) {
+    ppt_dlps_reg_mac_check_cb(may_sleep);
     if (!frames_out) {
         uint8_t *memory = os_mem_zalloc(RAM_TYPE_BUFFER_ON, (1 + FRAMES_OUT) * FRAME_SIZE);
 
