@@ -1001,7 +1001,7 @@ async function renderHost() {
     if (r[30] === 2) {
       const state = ["未接続", "ペアリング中", "ペアリング済み", "接続を試行中", "接続中", "接続中", "切断"][r[21]] ?? r[21];
       link.textContent = `2.4GHz：${state}、相手の登録${r[22] ? "あり" : "なし"}（記録 ${[...r.slice(21, 30)].join("-")}）`;
-      request([0xe3]).then(q => { if (q[0] === 0xe3) link.textContent += `、受信 ${q[5] | q[6] << 8}回${q[5] | q[6] ? `（方式${q[3]}、${q[4]}バイト：${[...q.slice(7, 7 + Math.min(q[4], 24))].map(b => b.toString(16).padStart(2, "0")).join(" ")}）` : ""}`; }).catch(() => {});
+      request([0xe3]).then(q => { if (q[0] === 0xe3 && q[1] === 2) { const n = q[6] | q[7] << 8; link.textContent += `、応答だけ ${q[8] | q[9] << 8}回、返事 ${n}回${n ? `（方式${q[3]}、検査${q[5] ? "OK" : "NG"}、${q[4]}バイト：${[...q.slice(10, 10 + Math.min(q[4], 20))].map(b => b.toString(16).padStart(2, "0")).join(" ")}）` : ""}`; } }).catch(() => {});
       return;
     }
     if (!r[2]) return;
